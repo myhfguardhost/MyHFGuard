@@ -15,6 +15,14 @@ import { useTranslation } from "react-i18next"
 import { supabase } from "@/lib/supabase"
 import { getUserCoins } from "@/lib/coinService"
 
+// After the profile is locked, show only the last 4 digits of the IC, e.g. ******-**-5678.
+function maskIc(ic: string): string {
+  const text = (ic || "").trim()
+  const digits = text.replace(/[\s-]/g, "")
+  if (/^\d{12}$/.test(digits)) return "******-**-" + digits.slice(-4)
+  return "*".repeat(Math.max(text.length - 4, 0)) + text.slice(-4)
+}
+
 
 type ProfileForm = {
   fullName: string
@@ -426,7 +434,7 @@ const Profile = () => {
                 <input
                   type="text"
                   name="ic"
-                  value={form.ic}
+                  value={isLocked ? maskIc(form.ic) : form.ic}
                   onChange={handleChange}
                   disabled={isLocked}
                   placeholder={t("profile.enterIcNumber")}

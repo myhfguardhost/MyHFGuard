@@ -42,6 +42,7 @@ import {
 } from "@/lib/api"
 import { format, addDays, isSameDay, isToday, subDays } from "date-fns"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { NumberScrollPicker } from "@/components/ui/number-scroll-picker"
 import { Calendar } from "@/components/ui/calendar"
 import { cn } from "@/lib/utils"
 import StableChart from "@/components/StableChart"
@@ -1726,24 +1727,24 @@ const SelfCheck = () => {
                             <div className="grid grid-cols-2 gap-4">
                               <div className="space-y-2">
                                 <Label htmlFor="sys">{t("selfCheck.systolic")}</Label>
-                                <Input
+                                <NumberScrollPicker
                                   id="sys"
-                                  type="number"
                                   value={manualForm.sys}
-                                  onChange={(e) => setManualForm({ ...manualForm, sys: e.target.value })}
-                                  placeholder="120"
-                                  required
+                                  onChange={(v) => setManualForm({ ...manualForm, sys: v })}
+                                  min={60}
+                                  max={250}
+                                  startValue={120}
                                 />
                               </div>
                               <div className="space-y-2">
                                 <Label htmlFor="dia">{t("selfCheck.diastolic")}</Label>
-                                <Input
+                                <NumberScrollPicker
                                   id="dia"
-                                  type="number"
                                   value={manualForm.dia}
-                                  onChange={(e) => setManualForm({ ...manualForm, dia: e.target.value })}
-                                  placeholder="80"
-                                  required
+                                  onChange={(v) => setManualForm({ ...manualForm, dia: v })}
+                                  min={30}
+                                  max={150}
+                                  startValue={80}
                                 />
                               </div>
                               <div className="space-y-2">
