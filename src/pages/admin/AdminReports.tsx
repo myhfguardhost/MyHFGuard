@@ -434,6 +434,16 @@ function formatActivityTime(activity: EngagementActivity) {
   return activity.timeInferred ? `${formattedTime} (estimated)` : formattedTime;
 }
 
+/** The most serious alert: critical first, then warning; "info" (e.g. waiting for step data) last. */
+function primaryAlertOf(alerts: any[] = []) {
+  return (
+    alerts.find((alert) => alert.level === "critical") ||
+    alerts.find((alert) => alert.level === "warning") ||
+    alerts.find((alert) => alert.level === "stable") ||
+    alerts[0]
+  );
+}
+
 export default function AdminReports() {
   const API = serverUrl();
   const reportRef = useRef<HTMLDivElement>(null);
@@ -676,8 +686,8 @@ export default function AdminReports() {
         "Achievement Rating (1-5)": latestRatedGoal?.achievement_rating ?? "",
         "Last Sync": s.lastSyncTs ?? "",
         Status: item.status,
-        "Primary Alert": item.alerts?.[0]?.title || "",
-        "Alert Detail": item.alerts?.[0]?.message || "",
+        "Primary Alert": primaryAlertOf(item.alerts)?.title || "",
+        "Alert Detail": primaryAlertOf(item.alerts)?.message || "",
       };
     });
 

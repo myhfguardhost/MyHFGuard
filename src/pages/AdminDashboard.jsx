@@ -334,8 +334,11 @@ export default function AdminDashboard() {
       else if (item.status === "warning") warning++;
       else stable++;
 
+      // "Waiting for step data" (level "info") is not a warning, so it never becomes the main alert.
       const primaryAlert =
-        item.alerts.find((a) => a.level !== "stable") || item.alerts[0];
+        item.alerts.find((a) => a.level === "critical" || a.level === "warning") ||
+        item.alerts.find((a) => a.level === "stable") ||
+        item.alerts[0];
 
       if (
         primaryAlert &&

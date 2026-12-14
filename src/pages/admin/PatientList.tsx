@@ -36,7 +36,37 @@ function getDateTime(value: any) {
   return Number.isNaN(time) ? 0 : time;
 }
 
-type SortColumn = "patient" | "userId" | "profile" | "joined";
+type SortColumn = "patient" | "userId" | "profile" | "joined" | "sync";
+
+// A patient whose data has not arrived for this long is shown as "not syncing".
+const STALE_SYNC_HOURS = 24;
+
+/** "5 min ago", "3 h ago", "2 days ago" for the Last sync column. */
+function timeAgo(value: string) {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 60000));
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+function LastSyncCell({ value }: { value?: string | null }) {
+  if (!value) {
+    return <span className="text-sm text-slate-400">Never synced</span>;
+  }
+  const hours = (Date.now() - new Date(value).getTime()) / 3600000;
+  const stale = hours > STALE_SYNC_HOURS;
+  return (
+    <div title={new Date(value).toLocaleString()}>
+      <p className={cn("text-sm font-medium", stale ? "text-amber-700" : "text-slate-800")}>
+        {timeAgo(value)}
+      </p>
+      <p className="text-xs text-slate-500">{new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>
+    </div>
+  );
+}
 type SortState = { column: SortColumn; direction: "asc" | "desc" };
 
 const ALL_PROFILE_FIELDS = Object.keys(EMPTY_PROFILE_VALUES) as FieldKey[];
@@ -84,6 +114,7 @@ export default function PatientList() {
       if (sort.column === "patient") comparison = text(nameOf(a), nameOf(b));
       else if (sort.column === "userId") comparison = text(String(a.assigned_user_id || ""), String(b.assigned_user_id || ""));
       else if (sort.column === "profile") comparison = Number(Boolean(a.profile_completed)) - Number(Boolean(b.profile_completed));
+      else if (sort.column === "sync") comparison = getDateTime(a.last_sync_at) - getDateTime(b.last_sync_at);
       else comparison = getDateTime(a.created_at) - getDateTime(b.created_at);
       // Same value: keep a stable order by User ID.
       if (comparison === 0) comparison = text(String(a.assigned_user_id || ""), String(b.assigned_user_id || ""));
@@ -370,6 +401,7 @@ export default function PatientList() {
                           <SortableHead label="User ID" column="userId" sort={sort} onSort={setSort} className="min-w-[160px]" />
                           <SortableHead label="Profile" column="profile" sort={sort} onSort={setSort} className="min-w-[150px]" />
                           <SortableHead label="Joined" column="joined" sort={sort} onSort={setSort} className="min-w-[160px]" />
+                          <SortableHead label="Last sync" column="sync" sort={sort} onSort={setSort} className="min-w-[170px]" />
                           <TableHead className="min-w-[260px] text-right text-slate-700">Actions</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -378,7 +410,7 @@ export default function PatientList() {
                         {visiblePatients.length === 0 ? (
                           <TableRow>
                             <TableCell
-                              colSpan={5}
+                              colSpan={6}
                               className="py-10 text-center text-slate-500"
                             >
                               {userIdSearch.trim()
@@ -426,6 +458,10 @@ export default function PatientList() {
                                   {patient.created_at
                                     ? new Date(patient.created_at).toLocaleDateString()
                                     : "N/A"}
+                                </TableCell>
+
+                                <TableCell>
+                                  <LastSyncCell value={patient.last_sync_at} />
                                 </TableCell>
 
                                 <TableCell className="text-right">

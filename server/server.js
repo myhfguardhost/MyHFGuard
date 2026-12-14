@@ -1346,7 +1346,14 @@ function adminBuildFullSummary({ hr, spo2, steps, distance, bp, weightDay, weigh
   const latestWeightSample = adminLatestBy(weightSamples, (row) => row.time_ts)
   const latestWaterSalt = adminLatestBy(waterSalt, (row) => row.entry_date || row.date || row.created_at)
   const latestSymptom = adminLatestBy(symptoms, (row) => row.date || row.time_ts || row.created_at)
-  const latestSyncRow = adminLatestBy(deviceSync, (row) => row.last_sync_ts || row.updated_at || row.created_at)
+  // Same rule as the patient list (FR-A1): the most recent of last_sync_ts and updated_at.
+  const lastSyncMs = (deviceSync || []).reduce((latest, row) => {
+    const times = [row.last_sync_ts, row.updated_at]
+      .map((value) => (value ? new Date(value).getTime() : NaN))
+      .filter((value) => Number.isFinite(value))
+    return times.length ? Math.max(latest, ...times) : latest
+  }, -Infinity)
+  const latestSyncTs = Number.isFinite(lastSyncMs) ? new Date(lastSyncMs).toISOString() : null
 
   const weightFromDay = adminNumber(latestWeightDay && (latestWeightDay.kg_avg ?? latestWeightDay.kg_max ?? latestWeightDay.kg_min))
   const weightFromSample = adminNumber(latestWeightSample && latestWeightSample.kg)
@@ -1368,7 +1375,7 @@ function adminBuildFullSummary({ hr, spo2, steps, distance, bp, weightDay, weigh
     latestSymptomDate: latestSymptom ? (latestSymptom.date || latestSymptom.time_ts || latestSymptom.created_at) : null,
     activeMedicationCount: (medications || []).filter((m) => m.active !== false).length,
     reminderCount: (reminders || []).length,
-    lastSyncTs: (latestSyncRow && (latestSyncRow.last_sync_ts || latestSyncRow.updated_at)) || adminMaxDate([
+    lastSyncTs: latestSyncTs || adminMaxDate([
       latestHr && latestHr.date,
       latestSpo2 && latestSpo2.date,
       latestSteps && latestSteps.date,
@@ -3690,9 +3697,13 @@ async function processDuePatientNotifications(onlyPatientId) {
         supabase.from('steps_day').select('steps_total').eq('patient_id', patientId).eq('date', clock.date).maybeSingle(),
         supabase.from('profiles').select('target_steps').eq('user_id', patientId).maybeSingle(),
       ])
+      // FR-A2: wait until today's step total has arrived. No row yet means the band data
+      // has not synced, which is not the same as a low total; this check runs again
+      // on the next pass and sends the reminder once the data is in.
+      const hasTodaySteps = !stepResult.error && stepResult.data && stepResult.data.steps_total !== null && stepResult.data.steps_total !== undefined
       const steps = Number(stepResult.data?.steps_total || 0)
       const target = Number(profileResult.data?.target_steps || 3000)
-      if (!stepResult.error && steps < target) {
+      if (hasTodaySteps && steps < target) {
         await insertPatientNotification({ patient_id: patientId, notification_type: 'low_steps', dedupe_key: `${patientId}:low_steps:${clock.date}`, title: 'Daily step reminder', message: `You have recorded ${steps.toLocaleString()} of your ${target.toLocaleString()}-step daily target.`, notification_date: clock.date, scheduled_for: `${clock.date}T16:00:00+08:00`, metadata: { steps, target, delivery: 'in_app' } })
       }
     }

@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   CircleAlert,
+  Clock,
   Loader2,
   Send,
   Search,
@@ -483,6 +484,8 @@ export default function AdminAlerts() {
                         <div className="shrink-0 pt-1">
                           {alert.level === "critical" ? (
                             <TriangleAlert className="h-5 w-5 text-red-600" />
+                          ) : alert.level === "info" ? (
+                            <Clock className="h-5 w-5 text-blue-600" />
                           ) : (
                             <CircleAlert className="h-5 w-5 text-amber-600" />
                           )}

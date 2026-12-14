@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheckBig, TriangleAlert, UserRound } from "lucide-react"
+import { CircleAlert, CircleCheckBig, Clock, TriangleAlert, UserRound } from "lucide-react"
 import {
   getAlertCardClass,
   getStatusBadgeClass,
@@ -68,6 +68,8 @@ export default function AdminDetailedAlerts({ summary }) {
                         <TriangleAlert size={16} className="text-red-500 mt-0.5" />
                       ) : alert.level === "warning" ? (
                         <CircleAlert size={16} className="text-amber-500 mt-0.5" />
+                      ) : alert.level === "info" ? (
+                        <Clock size={16} className="text-blue-500 mt-0.5" />
                       ) : (
                         <CircleCheckBig size={16} className="text-emerald-500 mt-0.5" />
                       )}

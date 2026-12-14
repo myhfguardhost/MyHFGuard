@@ -17,6 +17,35 @@ function userIdFromEmail(email) {
     return normalizeUserId(value.split('@')[0]);
 }
 
+// FR-A1: the last time each patient's band or phone data reached MyHFGuard.
+// device_sync_status has one row per patient and data source; take the most recent
+// of last_sync_ts and updated_at across all of a patient's rows.
+function latestSyncTime(row) {
+    const times = [row.last_sync_ts, row.updated_at]
+        .map((value) => (value ? new Date(value).getTime() : NaN))
+        .filter((value) => Number.isFinite(value));
+    return times.length ? Math.max(...times) : null;
+}
+
+async function loadLastSyncMap(supabase, ids) {
+    const map = new Map();
+    const { data, error } = await supabase
+        .from('device_sync_status')
+        .select('patient_id,last_sync_ts,updated_at')
+        .in('patient_id', ids);
+    if (error) {
+        console.warn('Unable to load device sync times:', error.message);
+        return map;
+    }
+    for (const row of data || []) {
+        const time = latestSyncTime(row);
+        if (time === null) continue;
+        const current = map.get(row.patient_id);
+        if (current === undefined || time > current) map.set(row.patient_id, time);
+    }
+    return map;
+}
+
 async function loadAuthUserMap(supabase) {
     const map = new Map();
     const perPage = 200;
@@ -59,6 +88,8 @@ module.exports = (supabase) => async (req, res) => {
                 profileMap = new Map((profiles || []).map((profile) => [profile.user_id, profile]));
             }
         }
+
+        const lastSyncMap = ids.length > 0 ? await loadLastSyncMap(supabase, ids) : new Map();
 
         // Load all login accounts in one go for the list page, instead of
         // asking Supabase once per patient.
@@ -159,6 +190,9 @@ module.exports = (supabase) => async (req, res) => {
                 last_sign_in_at: authUser && authUser.last_sign_in_at ? authUser.last_sign_in_at : null,
                 profile_completed: !!profile.profile_completed,
                 target_steps: profile.target_steps || 3000,
+                last_sync_at: lastSyncMap.has(patient.patient_id)
+                    ? new Date(lastSyncMap.get(patient.patient_id)).toISOString()
+                    : null,
             });
         }
 

@@ -1,11 +1,14 @@
 import { Card } from "@/components/ui/card"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import {
   BookOpen,
   CheckCircle,
   ChevronDown,
   ChevronUp,
+  Clock,
   Coins,
   Lock,
+  Play,
   PlayCircle,
 } from "lucide-react"
 import * as React from "react"
@@ -15,149 +18,12 @@ import {
   rewardUserForVideo,
   VIDEO_REWARD_COINS,
 } from "@/lib/coinService"
-
-type EducationVideo = {
-  id: string
-  category: string
-  title: string
-  source: string
-  youtubeId: string
-}
-
-type EducationModule = {
-  id: string
-  title: string
-  categories: string[]
-}
-
-const educationVideos: EducationVideo[] = [
-  { id: "J_sLTDGE70w", category: "Understanding Heart Failure", title: "What is heart failure?", source: "Heart Foundation (Australia)", youtubeId: "J_sLTDGE70w" },
-  { id: "FBD7M9GxGCQ", category: "Understanding Heart Failure", title: "How does heart failure make you feel?", source: "Heart Foundation (Australia)", youtubeId: "FBD7M9GxGCQ" },
-  { id: "1-BDMXOWMD8", category: "Understanding Heart Failure", title: "Ejection Fraction Measurement and Heart Failure", source: "American Heart Association", youtubeId: "1-BDMXOWMD8" },
-  { id: "8O4VExOSXcc", category: "Managing Heart Failure Medicines", title: "Medicines for heart failure", source: "Heart Foundation (Australia)", youtubeId: "8O4VExOSXcc" },
-  { id: "WOWLsHldqwM", category: "Managing Heart Failure Medicines", title: "How does aspirin work?", source: "British Heart Foundation", youtubeId: "WOWLsHldqwM" },
-  { id: "xIlaQuRaZmk", category: "Managing Heart Failure Medicines", title: "How do ACE inhibitors work?", source: "British Heart Foundation", youtubeId: "xIlaQuRaZmk" },
-  { id: "uiYJKvwVhEU", category: "Managing Heart Failure Medicines", title: "How do beta blockers work?", source: "British Heart Foundation", youtubeId: "uiYJKvwVhEU" },
-  { id: "qK3HFqk8ubk", category: "Managing Heart Failure Medicines", title: "The Cellular Actions of SGLT2 Inhibitors", source: "American College of Cardiology", youtubeId: "qK3HFqk8ubk" },
-  { id: "o6Oi_N5jotg", category: "Managing Heart Failure Medicines", title: "Statins, side effects and what they're used for", source: "British Heart Foundation", youtubeId: "o6Oi_N5jotg" },
-  { id: "52eMwhf8UfI", category: "Warning Signs", title: "Heart Failure Warning Signs and Symptoms", source: "American Heart Association", youtubeId: "52eMwhf8UfI" },
-  { id: "WPOAhPoLbfA", category: "Warning Signs", title: "What to do when you feel sick", source: "Heart Foundation (Australia)", youtubeId: "WPOAhPoLbfA" },
-  { id: "LU5k5zibE_g", category: "Introduction to Self-Care", title: "Things to do to make you feel better", source: "Heart Foundation (Australia)", youtubeId: "LU5k5zibE_g" },
-  { id: "uM8yQNZ0x10", category: "Managing Blood Pressure", title: "Why is too much salt bad for you?", source: "British Heart Foundation", youtubeId: "uM8yQNZ0x10" },
-  { id: "4YNdp3pRjig", category: "Managing Blood Pressure", title: "Understanding Blood Pressure", source: "British Heart Foundation", youtubeId: "4YNdp3pRjig" },
-  { id: "yVFzSmG6ZB0", category: "Managing Blood Pressure", title: "Keep your blood pressure down", source: "Heart Foundation (Australia)", youtubeId: "yVFzSmG6ZB0" },
-  { id: "wKCa9g0ob7k", category: "Managing Blood Pressure", title: "How to measure your blood pressure at home", source: "British Heart Foundation", youtubeId: "wKCa9g0ob7k" },
-  { id: "sUz-MxgnAxY", category: "Managing Blood Pressure", title: "Foods that lower blood pressure", source: "British Heart Foundation", youtubeId: "sUz-MxgnAxY" },
-  { id: "-64U9tUQA0A", category: "Managing Blood Pressure", title: "Food for people with heart failure", source: "Heart Foundation (Australia)", youtubeId: "-64U9tUQA0A" },
-  { id: "t1EnYhYDlJA", category: "Managing Blood Pressure", title: "Unpack The Salt", source: "Heart Foundation (Australia)", youtubeId: "t1EnYhYDlJA" },
-  { id: "xWmiRNfnJ4E", category: "Managing Diabetes", title: "The Heart–Kidney–Diabetes connection", source: "Heart Foundation (Australia)", youtubeId: "xWmiRNfnJ4E" },
-  { id: "oDOVXww7sSE", category: "Managing Diabetes", title: "Understanding Type 2 Diabetes", source: "British Heart Foundation", youtubeId: "oDOVXww7sSE" },
-  { id: "gbfAXCuoOSk", category: "Managing Diabetes", title: "Heart failure: Nutrition and diet considerations", source: "Ohio State Medical Center", youtubeId: "gbfAXCuoOSk" },
-  { id: "Gzz1J5FhHbU", category: "Managing Diabetes", title: "How to eat well with type 2 diabetes", source: "NHS North East London", youtubeId: "Gzz1J5FhHbU" },
-  { id: "hTX0iGAAwWY", category: "Managing Diabetes", title: "What are free sugars?", source: "British Heart Foundation", youtubeId: "hTX0iGAAwWY" },
-  { id: "Gb6pI2Grec4", category: "Managing High Cholesterol", title: "Cholesterol and heart disease", source: "Heart Foundation (Australia)", youtubeId: "Gb6pI2Grec4" },
-  { id: "UaolDzxn-vE", category: "Managing High Cholesterol", title: "What is cholesterol?", source: "Heart Foundation (Australia)", youtubeId: "UaolDzxn-vE" },
-  { id: "ZccHstNhKzU", category: "Managing High Cholesterol", title: "How to manage high cholesterol", source: "Heart Foundation (Australia)", youtubeId: "ZccHstNhKzU" },
-  { id: "yAuSs-4hXa4", category: "Managing High Cholesterol", title: "Are eggs good or bad for cholesterol?", source: "British Heart Foundation", youtubeId: "yAuSs-4hXa4" },
-  { id: "RnF3j-IvhQc", category: "Managing High Cholesterol", title: "Foods to reduce high cholesterol naturally", source: "British Heart Foundation", youtubeId: "RnF3j-IvhQc" },
-  { id: "HPk2vM6CInM", category: "Managing High Cholesterol", title: "What does fat do to your body?", source: "British Heart Foundation", youtubeId: "HPk2vM6CInM" },
-  { id: "PCgB2mCFVT0", category: "Managing High Cholesterol", title: "Healthy Cooking Oils", source: "American Heart Association", youtubeId: "PCgB2mCFVT0" },
-  { id: "o5aof7UI3yg", category: "Managing High Cholesterol", title: "Why is the Mediterranean diet good for your heart?", source: "British Heart Foundation", youtubeId: "o5aof7UI3yg" },
-  { id: "klZwKgXnzSI", category: "Physical Activity and Exercise", title: "Exercise for people with heart failure", source: "Heart Foundation (Australia)", youtubeId: "klZwKgXnzSI" },
-  { id: "wWGulLAa0O0", category: "Physical Activity and Exercise", title: "What happens inside your body when you exercise?", source: "British Heart Foundation", youtubeId: "wWGulLAa0O0" },
-  { id: "k60x24nN9CM", category: "Physical Activity and Exercise", title: "What is my target heart rate?", source: "British Heart Foundation", youtubeId: "k60x24nN9CM" },
-  { id: "-JsuNKbAAkU", category: "Physical Activity and Exercise", title: "Cardiac Rehab at Home - Level 1 Programme", source: "British Heart Foundation", youtubeId: "-JsuNKbAAkU" },
-  { id: "fgKHFLe654U", category: "Physical Activity and Exercise", title: "10 resistance band exercises you can do at home", source: "British Heart Foundation", youtubeId: "fgKHFLe654U" },
-  { id: "cBRvo0284cg", category: "Emotional Wellbeing", title: "Heart failure: Mental and emotional health", source: "Heart Foundation (Australia)", youtubeId: "cBRvo0284cg" },
-  { id: "s0f-TtfrMRk", category: "Emotional Wellbeing", title: "Anxiety with Heart Disease: Symptoms, Support and Next Steps", source: "Heart Foundation (Australia)", youtubeId: "s0f-TtfrMRk" },
-  { id: "p-SydwbwpwM", category: "Emotional Wellbeing", title: "Loneliness and Heart Health", source: "Heart Foundation (Australia)", youtubeId: "p-SydwbwpwM" },
-  { id: "DsK_gbYSSuo", category: "Emotional Wellbeing", title: "Heart Disease & Mental Health: The Heart–Mind Connection", source: "Heart Foundation (Australia)", youtubeId: "DsK_gbYSSuo" },
-]
-
-const videoModules: EducationModule[] = [
-  { id: "A", title: "Understanding Heart Failure", categories: ["Understanding Heart Failure"] },
-  { id: "B", title: "Managing Heart Failure Medicines", categories: ["Managing Heart Failure Medicines"] },
-  {
-    id: "C",
-    title: "What You Can Do",
-    categories: [
-      "Introduction to Self-Care",
-      "Managing Blood Pressure",
-      "Managing Diabetes",
-      "Managing High Cholesterol",
-    ],
-  },
-  { id: "D", title: "Warning Signs", categories: ["Warning Signs"] },
-  {
-    id: "E",
-    title: "Living with Heart Failure",
-    categories: ["Physical Activity and Exercise", "Emotional Wellbeing"],
-  },
-]
-
-const bmCategories: Record<string, string> = {
-  "Understanding Heart Failure": "Memahami Kegagalan Jantung",
-  "Managing Heart Failure Medicines": "Mengurus Ubat Kegagalan Jantung",
-  "Warning Signs": "Tanda Amaran",
-  "Introduction to Self-Care": "Pengenalan kepada Penjagaan Kendiri",
-  "Managing Blood Pressure": "Mengurus Tekanan Darah",
-  "Managing Diabetes": "Mengurus Diabetes",
-  "Managing High Cholesterol": "Mengurus Kolesterol Tinggi",
-  "Physical Activity and Exercise": "Aktiviti Fizikal dan Senaman",
-  "Emotional Wellbeing": "Kesejahteraan Emosi",
-}
-
-const bmModuleTitles: Record<string, string> = {
-  A: "Memahami Kegagalan Jantung",
-  B: "Mengurus Ubat Kegagalan Jantung",
-  C: "Apa yang Boleh Anda Lakukan",
-  D: "Tanda Amaran",
-  E: "Hidup dengan Kegagalan Jantung",
-}
-
-const bmVideoTitles: Record<string, string> = {
-  J_sLTDGE70w: "Apakah kegagalan jantung?",
-  FBD7M9GxGCQ: "Bagaimanakah kegagalan jantung membuat anda rasa?",
-  "1-BDMXOWMD8": "Pengukuran Pecahan Ejeksi dan Kegagalan Jantung",
-  "8O4VExOSXcc": "Ubat untuk kegagalan jantung",
-  WOWLsHldqwM: "Bagaimanakah aspirin berfungsi?",
-  xIlaQuRaZmk: "Bagaimanakah perencat ACE berfungsi?",
-  uiYJKvwVhEU: "Bagaimanakah penyekat beta berfungsi?",
-  qK3HFqk8ubk: "Tindakan Selular Perencat SGLT2",
-  o6Oi_N5jotg: "Statin, kesan sampingan dan kegunaannya",
-  "52eMwhf8UfI": "Tanda dan Gejala Amaran Kegagalan Jantung",
-  WPOAhPoLbfA: "Perkara yang perlu dilakukan apabila anda berasa sakit",
-  LU5k5zibE_g: "Perkara yang boleh dilakukan untuk berasa lebih baik",
-  uM8yQNZ0x10: "Mengapakah pengambilan garam berlebihan tidak baik?",
-  "4YNdp3pRjig": "Memahami Tekanan Darah",
-  yVFzSmG6ZB0: "Kawal tekanan darah anda",
-  wKCa9g0ob7k: "Cara mengukur tekanan darah di rumah",
-  "sUz-MxgnAxY": "Makanan yang membantu menurunkan tekanan darah",
-  "-64U9tUQA0A": "Makanan untuk pesakit kegagalan jantung",
-  t1EnYhYDlJA: "Kenali Kandungan Garam",
-  xWmiRNfnJ4E: "Hubungan Jantung–Buah Pinggang–Diabetes",
-  oDOVXww7sSE: "Memahami Diabetes Jenis 2",
-  gbfAXCuoOSk: "Kegagalan jantung: Pertimbangan pemakanan dan diet",
-  Gzz1J5FhHbU: "Cara makan secara sihat dengan diabetes jenis 2",
-  hTX0iGAAwWY: "Apakah gula bebas?",
-  Gb6pI2Grec4: "Kolesterol dan penyakit jantung",
-  "UaolDzxn-vE": "Apakah kolesterol?",
-  ZccHstNhKzU: "Cara mengurus kolesterol tinggi",
-  "yAuSs-4hXa4": "Adakah telur baik atau buruk untuk kolesterol?",
-  "RnF3j-IvhQc": "Makanan untuk mengurangkan kolesterol tinggi secara semula jadi",
-  HPk2vM6CInM: "Apakah kesan lemak terhadap tubuh anda?",
-  PCgB2mCFVT0: "Minyak Masak Sihat",
-  o5aof7UI3yg: "Mengapakah diet Mediterranean baik untuk jantung?",
-  klZwKgXnzSI: "Senaman untuk pesakit kegagalan jantung",
-  wWGulLAa0O0: "Apakah yang berlaku dalam tubuh semasa bersenam?",
-  k60x24nN9CM: "Apakah kadar denyutan jantung sasaran saya?",
-  "-JsuNKbAAkU": "Pemulihan Jantung di Rumah - Program Tahap 1",
-  fgKHFLe654U: "10 senaman jalur rintangan yang boleh dilakukan di rumah",
-  cBRvo0284cg: "Kesihatan mental dan emosi bagi pesakit kegagalan jantung",
-  "s0f-TtfrMRk": "Kebimbangan dengan Penyakit Jantung: Gejala, Sokongan dan Langkah Seterusnya",
-  "p-SydwbwpwM": "Kesunyian dan Kesihatan Jantung",
-  DsK_gbYSSuo: "Penyakit Jantung & Kesihatan Mental: Hubungan Jantung–Minda",
-}
+import {
+  educationVideos,
+  EducationVideo,
+  VIDEO_BASE_PATH,
+  videoModules,
+} from "@/lib/educationVideos"
 
 export default function Education() {
   const { t, i18n } = useTranslation()
@@ -168,6 +34,8 @@ export default function Education() {
   const [rewardedVideos, setRewardedVideos] = React.useState<Record<string, boolean>>({})
   const [claimingVideoId, setClaimingVideoId] = React.useState<string | null>(null)
   const [coinMessage, setCoinMessage] = React.useState("")
+  // The video the patient clicked; it plays in a pop-up so only one video loads at a time.
+  const [openVideo, setOpenVideo] = React.useState<EducationVideo | null>(null)
 
   React.useEffect(() => {
     async function loadRewardStatus() {
@@ -189,6 +57,11 @@ export default function Education() {
 
     loadRewardStatus()
   }, [])
+
+  function markCompleted(videoId: string) {
+    setCompletedVideos((current) => ({ ...current, [videoId]: true }))
+    setCoinMessage("")
+  }
 
   async function handleClaimReward(videoId: string) {
     if (!completedVideos[videoId] || rewardedVideos[videoId]) return
@@ -224,19 +97,10 @@ export default function Education() {
   const normalizedQuery = query.trim().toLowerCase()
   const filteredModules = videoModules
     .map((module) => {
-      const videos = educationVideos.filter((video) => {
-        if (!module.categories.includes(video.category)) return false
+      const videos = module.videos.filter((video) => {
         if (!normalizedQuery) return true
 
-        return [
-          module.title,
-          bmModuleTitles[module.id],
-          video.category,
-          bmCategories[video.category],
-          video.title,
-          bmVideoTitles[video.id],
-          video.source,
-        ]
+        return [module.title, module.titleMs, video.title, video.titleMs]
           .join(" ")
           .toLowerCase()
           .includes(normalizedQuery)
@@ -306,10 +170,10 @@ export default function Education() {
                         {t("education.moduleLabel")} {module.id}
                       </div>
                       <h2 className="text-xl font-bold text-foreground">
-                        {isBm ? bmModuleTitles[module.id] : module.title}
+                        {isBm ? module.titleMs : module.title}
                       </h2>
                       <p className="mt-1 text-sm text-muted-foreground">
-                        {module.videos.length} {isBm ? "video" : "videos"}
+                        {countLabel(module.videos, isBm)}
                       </p>
                     </div>
                   </div>
@@ -322,60 +186,99 @@ export default function Education() {
 
                 {isOpen && (
                   <div className="border-t border-border p-6">
-                    {module.categories.map((category) => {
-                      const categoryVideos = module.videos.filter(
-                        (video) => video.category === category
-                      )
-                      if (categoryVideos.length === 0) return null
+                    <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+                      {module.videos.map((video) => {
+                        // English website plays the English video; BM website plays the Malay video.
+                        const title = isBm ? video.titleMs : video.title
+                        const src = video.videoFile
+                          ? `${VIDEO_BASE_PATH}/${isBm ? "ms" : "en"}/${video.videoFile}`
+                          : null
 
-                      return (
-                        <section key={category} className="mb-8 last:mb-0">
-                          {module.categories.length > 1 && (
-                            <h3 className="mb-4 text-lg font-semibold text-foreground">
-                              {isBm ? bmCategories[category] : category}
-                            </h3>
-                          )}
-                          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-                            {categoryVideos.map((video) => (
-                              <Card key={video.id} className="overflow-hidden bg-card">
-                                <YouTubeCompletionPlayer
-                                  video={video}
-                                  onCompleted={() => {
-                                    setCompletedVideos((current) => ({
-                                      ...current,
-                                      [video.id]: true,
-                                    }))
-                                    setCoinMessage("")
-                                  }}
+                        return (
+                          <Card key={video.id} className="overflow-hidden bg-card">
+                            {src ? (
+                              <button
+                                type="button"
+                                onClick={() => setOpenVideo(video)}
+                                className="group relative block aspect-video w-full overflow-hidden bg-black"
+                                aria-label={title}
+                              >
+                                <img
+                                  src={src.replace(/\.mp4$/, ".jpg")}
+                                  alt=""
+                                  loading="lazy"
+                                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                                 />
-                                <div className="p-4">
-                                  <h4 className="mb-2 flex items-start gap-2 font-semibold text-foreground">
-                                    <PlayCircle className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
-                                    {isBm ? bmVideoTitles[video.id] : video.title}
-                                  </h4>
-                                  <p className="mb-4 text-sm text-muted-foreground">
-                                    {video.source}
-                                  </p>
-                                  <VideoCoinReward
-                                    videoId={video.id}
-                                    completed={Boolean(completedVideos[video.id])}
-                                    rewardedVideos={rewardedVideos}
-                                    claiming={claimingVideoId === video.id}
-                                    onClaim={() => handleClaimReward(video.id)}
-                                  />
-                                </div>
-                              </Card>
-                            ))}
-                          </div>
-                        </section>
-                      )
-                    })}
+                                <span className="absolute inset-0 flex items-center justify-center bg-black/20 transition-colors group-hover:bg-black/30">
+                                  <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/90 shadow-lg">
+                                    <Play className="ml-1 h-8 w-8 fill-primary text-primary" />
+                                  </span>
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-muted text-muted-foreground">
+                                <Clock className="h-8 w-8" />
+                                <span className="text-sm font-medium">
+                                  {isBm ? "Video akan datang" : "Video coming soon"}
+                                </span>
+                              </div>
+                            )}
+                            <div className="p-4">
+                              <h4 className="mb-4 flex items-start gap-2 font-semibold text-foreground">
+                                <PlayCircle className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                                {title}
+                              </h4>
+
+                              {src && (
+                                <VideoCoinReward
+                                  videoId={video.id}
+                                  completed={Boolean(completedVideos[video.id])}
+                                  rewardedVideos={rewardedVideos}
+                                  claiming={claimingVideoId === video.id}
+                                  onClaim={() => handleClaimReward(video.id)}
+                                />
+                              )}
+                            </div>
+                          </Card>
+                        )
+                      })}
+                    </div>
                   </div>
                 )}
               </Card>
             )
           })}
         </div>
+
+        <Dialog
+          open={openVideo !== null}
+          onOpenChange={(open) => {
+            if (!open) setOpenVideo(null)
+          }}
+        >
+          <DialogContent className="max-w-4xl gap-4 p-4 sm:p-6">
+            {openVideo?.videoFile && (
+              <>
+                <DialogTitle className="pr-8 text-lg">
+                  {isBm ? openVideo.titleMs : openVideo.title}
+                </DialogTitle>
+                <NoSkipVideo
+                  key={`${isBm ? "ms" : "en"}-${openVideo.videoFile}`}
+                  src={`${VIDEO_BASE_PATH}/${isBm ? "ms" : "en"}/${openVideo.videoFile}`}
+                  title={isBm ? openVideo.titleMs : openVideo.title}
+                  onCompleted={() => markCompleted(openVideo.id)}
+                />
+                <VideoCoinReward
+                  videoId={openVideo.id}
+                  completed={Boolean(completedVideos[openVideo.id])}
+                  rewardedVideos={rewardedVideos}
+                  claiming={claimingVideoId === openVideo.id}
+                  onClaim={() => handleClaimReward(openVideo.id)}
+                />
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
 
         {coinMessage && (
           <div className="mt-5 rounded-md border border-green-200 bg-green-50 px-4 py-3">
@@ -389,78 +292,75 @@ export default function Education() {
   )
 }
 
-let youtubeApiPromise: Promise<any> | null = null
-
-function loadYouTubeApi() {
-  const browserWindow = window as any
-
-  if (browserWindow.YT?.Player) return Promise.resolve(browserWindow.YT)
-
-  if (!youtubeApiPromise) {
-    youtubeApiPromise = new Promise((resolve) => {
-      const previousReadyHandler = browserWindow.onYouTubeIframeAPIReady
-
-      browserWindow.onYouTubeIframeAPIReady = () => {
-        previousReadyHandler?.()
-        resolve(browserWindow.YT)
-      }
-
-      if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
-        const script = document.createElement("script")
-        script.src = "https://www.youtube.com/iframe_api"
-        document.head.appendChild(script)
-      }
-    })
-  }
-
-  return youtubeApiPromise
+function countLabel(videos: EducationVideo[], isBm: boolean) {
+  const ready = videos.filter((video) => video.videoFile).length
+  const soon = videos.length - ready
+  const parts: string[] = []
+  if (ready > 0) parts.push(`${ready} ${isBm || ready === 1 ? "video" : "videos"}`)
+  if (soon > 0) parts.push(isBm ? `${soon} akan datang` : `${soon} coming soon`)
+  return parts.join(" · ")
 }
 
-function YouTubeCompletionPlayer({
-  video,
+/**
+ * Plays a video without letting the patient jump ahead, so coins cannot be earned by skipping.
+ * Going back to rewatch a part is allowed. Playback speed stays at normal (1x).
+ * Coins unlock only when the video reaches the end after being watched all the way through.
+ */
+function NoSkipVideo({
+  src,
+  title,
   onCompleted,
 }: {
-  video: EducationVideo
+  src: string
+  title: string
   onCompleted: () => void
 }) {
-  const playerHostRef = React.useRef<HTMLDivElement | null>(null)
-  const playerRef = React.useRef<any>(null)
-  const onCompletedRef = React.useRef(onCompleted)
+  // Furthest point (in seconds) the patient has actually watched.
+  const watchedUntilRef = React.useRef(0)
 
-  React.useEffect(() => {
-    onCompletedRef.current = onCompleted
-  }, [onCompleted])
-
-  React.useEffect(() => {
-    let cancelled = false
-
-    loadYouTubeApi().then((YT) => {
-      if (cancelled || !playerHostRef.current) return
-
-      playerRef.current = new YT.Player(playerHostRef.current, {
-        videoId: video.youtubeId,
-        playerVars: { controls: 1, playsinline: 1, rel: 0 },
-        events: {
-          onStateChange: (event: { data: number }) => {
-            if (event.data === YT.PlayerState.ENDED) {
-              onCompletedRef.current()
-            }
-          },
-        },
-      })
-    })
-
-    return () => {
-      cancelled = true
-      playerRef.current?.destroy?.()
-      playerRef.current = null
+  function handleTimeUpdate(event: React.SyntheticEvent<HTMLVideoElement>) {
+    const video = event.currentTarget
+    if (video.seeking) return
+    // Normal playback moves forward in small steps; only those count as watched.
+    if (video.currentTime <= watchedUntilRef.current + 2) {
+      watchedUntilRef.current = Math.max(watchedUntilRef.current, video.currentTime)
     }
-  }, [video.youtubeId])
+  }
+
+  function handleSeeking(event: React.SyntheticEvent<HTMLVideoElement>) {
+    const video = event.currentTarget
+    if (video.currentTime > watchedUntilRef.current + 1) {
+      video.currentTime = watchedUntilRef.current
+    }
+  }
+
+  function handleRateChange(event: React.SyntheticEvent<HTMLVideoElement>) {
+    const video = event.currentTarget
+    if (video.playbackRate !== 1) video.playbackRate = 1
+  }
+
+  function handleEnded(event: React.SyntheticEvent<HTMLVideoElement>) {
+    const video = event.currentTarget
+    if (watchedUntilRef.current >= video.duration - 2) onCompleted()
+  }
 
   return (
-    <div className="aspect-video w-full bg-black">
-      <div ref={playerHostRef} className="h-full w-full" aria-label={video.title} />
-    </div>
+    <video
+      src={src}
+      title={title}
+      controls
+      autoPlay
+      controlsList="nodownload noplaybackrate"
+      disablePictureInPicture
+      playsInline
+      preload="metadata"
+      className="aspect-video w-full bg-black"
+      onTimeUpdate={handleTimeUpdate}
+      onSeeking={handleSeeking}
+      onRateChange={handleRateChange}
+      onEnded={handleEnded}
+      onContextMenu={(event) => event.preventDefault()}
+    />
   )
 }
 

@@ -312,6 +312,8 @@ export type PatientProfile = {
   date_of_birth?: string | null
   profile_completed?: boolean
   target_steps?: number
+  /** Last time band or phone data reached MyHFGuard (null = never synced). */
+  last_sync_at?: string | null
 }
 
 async function adminAuthHeaders() {

@@ -39,7 +39,38 @@ export function getAlertCardClass(level) {
     return "border-amber-200 bg-amber-50"
   }
 
+  if (level === "info") {
+    return "border-blue-200 bg-blue-50"
+  }
+
   return "border-emerald-200 bg-emerald-50"
+}
+
+/* =========================
+   Daily steps check (FR-A2)
+========================= */
+
+// The low-step check starts at 4 pm Malaysia time, the same time as the patient's
+// step reminder on the server. Before that the day is not over, so a low total is expected.
+export const STEP_CHECK_START_HOUR_MY = 16
+export const LOW_STEP_LIMIT = 3000
+
+/** Hour of the day in Malaysia (UTC+8), whatever time zone the admin's computer uses. */
+function malaysiaHour(now = new Date()) {
+  return new Date(now.getTime() + 8 * 3600000).getUTCHours()
+}
+
+/**
+ * Status of today's step check:
+ * - "not-yet": before 4 pm, no check yet
+ * - "waiting": after 4 pm, but today's step total has not reached MyHFGuard yet
+ * - "low": today's total is below the limit
+ * - "ok": today's total is at or above the limit
+ */
+export function dailyStepCheck(stepsToday, now = new Date()) {
+  if (malaysiaHour(now) < STEP_CHECK_START_HOUR_MY) return "not-yet"
+  if (stepsToday === null || stepsToday === undefined) return "waiting"
+  return stepsToday < LOW_STEP_LIMIT ? "low" : "ok"
 }
 
 export function pickWorstStatus(alerts) {
@@ -505,15 +536,23 @@ export function buildAlerts({
      Activity
   ========================= */
 
-  if (
-    stepsToday !== null &&
-    stepsToday < 3000
-  ) {
+  // FR-A2: only warn once today's step data has arrived. A missing total is not the
+  // same as a low total, because band data can arrive late.
+  const stepCheck = dailyStepCheck(stepsToday)
+
+  if (stepCheck === "low") {
     alerts.push({
       id: "steps-warning",
       level: "warning",
       title: "Low Daily Steps",
       message: `Only ${stepsToday} steps recorded today`,
+    })
+  } else if (stepCheck === "waiting") {
+    alerts.push({
+      id: "steps-waiting",
+      level: "info",
+      title: "Waiting for Step Data",
+      message: "Today's step total has not synced yet. The low-step check will run when it arrives.",
     })
   }
 
@@ -565,7 +604,7 @@ export function buildAlerts({
      Stable
   ========================= */
 
-  if (alerts.length === 0) {
+  if (!alerts.some((alert) => alert.level === "critical" || alert.level === "warning")) {
     alerts.push({
       id: "stable",
       level: "stable",
