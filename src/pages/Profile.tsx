@@ -8,8 +8,15 @@ import {
   Save,
   Lock,
   RefreshCw,
+  CalendarDays,
+  ChevronDown,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { ms as msLocale } from "date-fns/locale"
+import { Calendar } from "@/components/ui/calendar"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { ageFrom, malaysiaTodayIso } from "@/components/admin/PatientProfileEditor"
+import { birthDateIfCertain, checkIc, type IcProblem } from "@/lib/malaysianIc"
 
 
 import { supabase } from "@/lib/supabase"
@@ -24,9 +31,53 @@ function maskIc(ic: string): string {
 }
 
 
+type FieldKey = "fullName" | "dateOfBirth" | "ic" | "systolicBP" | "diastolicBP" | "heartRate" | "dryWeight" | "height"
+
+const IC_MESSAGE: Record<IcProblem, string> = {
+  EMPTY: "profile.err.icEmpty",
+  LENGTH: "profile.err.icLength",
+  BIRTH_DATE: "profile.err.icBirthDate",
+  PLACE_CODE: "profile.err.icPlaceCode",
+  DOES_NOT_MATCH_BIRTH_DATE: "profile.err.icMismatch",
+}
+
+/** Same checks as the mobile app. Returns the first field to fix and the text key of its message. */
+function findProblem(form: ProfileForm): [FieldKey, string] | null {
+  const age = ageFrom(form.dateOfBirth)
+  const sys = /^\d+$/.test(form.systolicBP) ? Number(form.systolicBP) : NaN
+  const dia = /^\d+$/.test(form.diastolicBP) ? Number(form.diastolicBP) : NaN
+  const hr = /^\d+$/.test(form.heartRate) ? Number(form.heartRate) : NaN
+  const weight = form.dryWeight.trim() ? Number(form.dryWeight) : NaN
+  const height = form.height.trim() ? Number(form.height) : NaN
+  if (form.fullName.trim().length < 2) return ["fullName", "profile.err.name"]
+  if (!form.dateOfBirth) return ["dateOfBirth", "profile.err.dobEmpty"]
+  if (age === null || age < 1 || age > 120) return ["dateOfBirth", "profile.err.dobRange"]
+  const ic = checkIc(form.ic, form.dateOfBirth, malaysiaTodayIso())
+  if ("problem" in ic) return ["ic", IC_MESSAGE[ic.problem]]
+  if (!(sys >= 60 && sys <= 250)) return ["systolicBP", "profile.err.sys"]
+  if (!(dia >= 30 && dia <= 150)) return ["diastolicBP", "profile.err.dia"]
+  if (sys <= dia) return ["diastolicBP", "profile.err.sysAboveDia"]
+  if (!(hr >= 30 && hr <= 220)) return ["heartRate", "profile.err.heartRate"]
+  if (!(weight >= 20 && weight <= 300)) return ["dryWeight", "profile.err.dryWeight"]
+  if (!(height >= 100 && height <= 250)) return ["height", "profile.err.height"]
+  return null
+}
+
+/** YYYY-MM-DD <-> a local Date at midnight, so the calendar never shifts a day. */
+function isoToDate(iso: string): Date | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return undefined
+  const [y, m, d] = iso.split("-").map(Number)
+  return new Date(y, m - 1, d)
+}
+function dateToIso(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+}
+
 type ProfileForm = {
   fullName: string
-  age: string
+  dateOfBirth: string
+  /** Older profiles only saved the age. */
+  savedAge: string
   ic: string
   systolicBP: string
   diastolicBP: string
@@ -51,7 +102,8 @@ const Profile = () => {
 
   const [form, setForm] = useState<ProfileForm>({
     fullName: "",
-    age: "",
+    dateOfBirth: "",
+    savedAge: "",
     ic: "",
     systolicBP: "",
     diastolicBP: "",
@@ -70,6 +122,9 @@ const Profile = () => {
   const [saving, setSaving] = useState(false)
   const [refreshingCoins, setRefreshingCoins] = useState(false)
   const [isLocked, setIsLocked] = useState(false)
+  const [fieldProblem, setFieldProblem] = useState<[FieldKey, string] | null>(null)
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  const errorFor = (key: FieldKey) => (fieldProblem && fieldProblem[0] === key ? t(fieldProblem[1]) : null)
 
 
 
@@ -159,7 +214,8 @@ const Profile = () => {
       if (data) {
         setForm({
           fullName: data.full_name || "",
-          age: data.age?.toString() || "",
+          dateOfBirth: (data.date_of_birth || "").slice(0, 10),
+          savedAge: data.age?.toString() || "",
           ic: data.ic || "",
           systolicBP: data.systolic_bp?.toString() || "",
           diastolicBP: data.diastolic_bp?.toString() || "",
@@ -219,21 +275,45 @@ const Profile = () => {
   const handleChange = (
     e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
   ) => {
-    const { name, value } = e.target
+    const { name } = e.target
+    let { value } = e.target
+    // Same typing limits as the app: whole numbers for BP and pulse, decimals for weight and height.
+    if (name === "systolicBP" || name === "diastolicBP" || name === "heartRate") value = value.replace(/\D/g, "").slice(0, 3)
+    if (name === "dryWeight" || name === "height") value = value.replace(/[^\d.]/g, "").slice(0, 6)
+    if (name === "ic") value = value.slice(0, 30)
 
+    setForm((prev) => {
+      const next = { ...prev, [name]: value }
+      // Fill in the date of birth from a valid MyKad when it is still empty and the year is certain.
+      if (name === "ic" && !prev.dateOfBirth) {
+        const fromIc = birthDateIfCertain(checkIc(value, null, malaysiaTodayIso()))
+        if (fromIc) next.dateOfBirth = fromIc
+      }
+      return next
+    })
+    setFieldProblem((prev) => (prev && (prev[0] === name || (name === "ic" && prev[0] === "dateOfBirth")) ? null : prev))
+  }
 
-
-
-    setForm((prev) => ({
-      ...prev,
-      [name]: value,
-    }))
+  const chooseBirthDate = (date: Date | undefined) => {
+    if (!date) return
+    setForm((prev) => ({ ...prev, dateOfBirth: dateToIso(date) }))
+    setFieldProblem((prev) => (prev && (prev[0] === "dateOfBirth" || prev[1] === "profile.err.icMismatch") ? null : prev))
+    setCalendarOpen(false)
   }
 
 
 
 
   const handleSave = async () => {
+    // A locked profile only updates the medication, so the old baseline is not checked again.
+    const problem = isLocked ? null : findProblem(form)
+    setFieldProblem(problem)
+    if (problem) {
+      document.getElementById(`profile-${problem[0]}`)?.scrollIntoView({ behavior: "smooth", block: "center" })
+      document.getElementById(`profile-${problem[0]}`)?.focus({ preventScroll: true })
+      return
+    }
+
     try {
       setSaving(true)
 
@@ -260,11 +340,28 @@ const Profile = () => {
 
 
 
+      if (isLocked) {
+        const { error } = await supabase
+          .from("profiles")
+          .update({ current_medication: form.currentMedication, language: currentLanguage, updated_at: new Date().toISOString() })
+          .eq("user_id", user.id)
+        if (error) {
+          console.error("Save profile error:", error)
+          alert(t("profile.failedToSaveProfile"))
+          return
+        }
+        alert(t("profile.profileSavedSuccessfully"))
+        return
+      }
+
+      const icCheck = checkIc(form.ic, form.dateOfBirth, malaysiaTodayIso())
       const profileData = {
         user_id: user.id,
-        full_name: form.fullName,
-        age: form.age ? Number(form.age) : null,
-        ic: form.ic,
+        full_name: form.fullName.trim(),
+        date_of_birth: form.dateOfBirth,
+        // Stored for older pages that still read "age".
+        age: ageFrom(form.dateOfBirth),
+        ic: icCheck.ok ? icCheck.formatted : form.ic.trim(),
         systolic_bp: form.systolicBP ? Number(form.systolicBP) : null,
         diastolic_bp: form.diastolicBP ? Number(form.diastolicBP) : null,
         heart_rate: form.heartRate ? Number(form.heartRate) : null,
@@ -291,6 +388,11 @@ const Profile = () => {
 
       if (error) {
         console.error("Save profile error:", error)
+        if (error.code === "23505" && `${error.message} ${error.details}`.includes("profiles_ic_unique")) {
+          setFieldProblem(["ic", "profile.err.icTaken"])
+          document.getElementById("profile-ic")?.scrollIntoView({ behavior: "smooth", block: "center" })
+          return
+        }
         alert(t("profile.failedToSaveProfile"))
         return
       }
@@ -328,6 +430,17 @@ const Profile = () => {
 
   const baselineInputClass =
     "w-full rounded-xl bg-background border border-border px-4 py-3 text-foreground outline-none focus:border-cyan-400 disabled:opacity-60 disabled:cursor-not-allowed"
+  // Red border for the field that needs fixing, like the app.
+  const inputClass = (key: FieldKey) =>
+    errorFor(key) ? baselineInputClass.replace("border-border", "border-red-500").replace("focus:border-cyan-400", "focus:border-red-500") : baselineInputClass
+  const errorText = (key: FieldKey) => {
+    const message = errorFor(key)
+    return message ? <p role="alert" className="mt-1.5 text-sm text-red-600 dark:text-red-400">{message}</p> : null
+  }
+  const age = ageFrom(form.dateOfBirth) ?? (isLocked && form.savedAge ? Number(form.savedAge) : null)
+  const birthDate = isoToDate(form.dateOfBirth)
+  const today = isoToDate(malaysiaTodayIso()) ?? new Date()
+  const oldest = new Date(today.getFullYear() - 120, 0, 1)
 
 
 
@@ -397,31 +510,68 @@ const Profile = () => {
                 </label>
                 <input
                   type="text"
+                  id="profile-fullName"
                   name="fullName"
                   value={form.fullName}
                   onChange={handleChange}
                   disabled={isLocked}
                   placeholder={t("profile.enterFullName")}
-                  className={baselineInputClass}
+                  aria-invalid={Boolean(errorFor("fullName"))}
+                  className={inputClass("fullName")}
                 />
+                {errorText("fullName")}
               </div>
 
 
 
 
               <div>
-                <label className="block mb-2 text-sm text-muted-foreground">
-                  {t("profile.age")}
+                <label htmlFor="profile-dateOfBirth" className="block mb-2 text-sm text-muted-foreground">
+                  {t("profile.dateOfBirth")}
                 </label>
-                <input
-                  type="number"
-                  name="age"
-                  value={form.age}
-                  onChange={handleChange}
-                  disabled={isLocked}
-                  placeholder={t("profile.enterAge")}
-                  className={baselineInputClass}
-                />
+                <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      id="profile-dateOfBirth"
+                      disabled={isLocked}
+                      aria-invalid={Boolean(errorFor("dateOfBirth"))}
+                      className={`${inputClass("dateOfBirth")} flex items-center gap-3 text-left`}
+                    >
+                      <CalendarDays className="h-5 w-5 shrink-0 text-cyan-500" />
+                      <span className={`flex-1 ${birthDate ? "" : "text-muted-foreground"}`}>
+                        {birthDate
+                          ? birthDate.toLocaleDateString(i18n.language === "ms" ? "ms-MY" : "en-GB", { day: "numeric", month: "long", year: "numeric" })
+                          : t("profile.chooseDate")}
+                      </span>
+                      <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0" align="start">
+                    <Calendar
+                      mode="single"
+                      selected={birthDate}
+                      onSelect={chooseBirthDate}
+                      // Open near a typical patient's birth year instead of today.
+                      defaultMonth={birthDate ?? new Date(today.getFullYear() - 60, today.getMonth(), 1)}
+                      captionLayout="dropdown"
+                      startMonth={oldest}
+                      endMonth={today}
+                      disabled={{ after: today }}
+                      locale={i18n.language === "ms" ? msLocale : undefined}
+                      classNames={{
+                        dropdowns: "flex items-center gap-2",
+                        dropdown: "rounded-md border border-border bg-background px-2 py-1 text-sm font-medium",
+                        caption_label: "hidden",
+                      }}
+                    />
+                  </PopoverContent>
+                </Popover>
+                {errorText("dateOfBirth") ?? (age !== null && (
+                  <p className="mt-1.5 text-sm text-muted-foreground">
+                    {t("profile.age")}: {age}
+                  </p>
+                ))}
               </div>
 
 
@@ -433,13 +583,16 @@ const Profile = () => {
                 </label>
                 <input
                   type="text"
+                  id="profile-ic"
                   name="ic"
                   value={isLocked ? maskIc(form.ic) : form.ic}
                   onChange={handleChange}
                   disabled={isLocked}
-                  placeholder={t("profile.enterIcNumber")}
-                  className={baselineInputClass}
+                  placeholder="850312-14-5678"
+                  aria-invalid={Boolean(errorFor("ic"))}
+                  className={inputClass("ic")}
                 />
+                {errorText("ic")}
               </div>
             </div>
           </div>
@@ -538,14 +691,18 @@ const Profile = () => {
                   {t("profile.bloodPressureSystolic")}
                 </label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
+                  id="profile-systolicBP"
                   name="systolicBP"
                   value={form.systolicBP}
                   onChange={handleChange}
                   disabled={isLocked}
                   placeholder={t("profile.systolicPlaceholder")}
-                  className={baselineInputClass}
+                  aria-invalid={Boolean(errorFor("systolicBP"))}
+                  className={inputClass("systolicBP")}
                 />
+                {errorText("systolicBP")}
               </div>
 
 
@@ -556,14 +713,18 @@ const Profile = () => {
                   {t("profile.bloodPressureDiastolic")}
                 </label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
+                  id="profile-diastolicBP"
                   name="diastolicBP"
                   value={form.diastolicBP}
                   onChange={handleChange}
                   disabled={isLocked}
                   placeholder={t("profile.diastolicPlaceholder")}
-                  className={baselineInputClass}
+                  aria-invalid={Boolean(errorFor("diastolicBP"))}
+                  className={inputClass("diastolicBP")}
                 />
+                {errorText("diastolicBP")}
               </div>
 
 
@@ -574,14 +735,18 @@ const Profile = () => {
                   {t("profile.heartRate")}
                 </label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
+                  id="profile-heartRate"
                   name="heartRate"
                   value={form.heartRate}
                   onChange={handleChange}
                   disabled={isLocked}
                   placeholder={t("profile.heartRatePlaceholder")}
-                  className={baselineInputClass}
+                  aria-invalid={Boolean(errorFor("heartRate"))}
+                  className={inputClass("heartRate")}
                 />
+                {errorText("heartRate")}
               </div>
 
 
@@ -592,15 +757,18 @@ const Profile = () => {
                   {t("profile.dryWeight")}
                 </label>
                 <input
-                  type="number"
-                  step="0.1"
+                  type="text"
+                  inputMode="decimal"
+                  id="profile-dryWeight"
                   name="dryWeight"
                   value={form.dryWeight}
                   onChange={handleChange}
                   disabled={isLocked}
                   placeholder={t("profile.dryWeightPlaceholder")}
-                  className={baselineInputClass}
+                  aria-invalid={Boolean(errorFor("dryWeight"))}
+                  className={inputClass("dryWeight")}
                 />
+                {errorText("dryWeight")}
               </div>
 
 
@@ -611,15 +779,18 @@ const Profile = () => {
                   {t("profile.height")}
                 </label>
                 <input
-                  type="number"
-                  step="0.1"
+                  type="text"
+                  inputMode="decimal"
+                  id="profile-height"
                   name="height"
                   value={form.height}
                   onChange={handleChange}
                   disabled={isLocked}
                   placeholder={t("profile.heightPlaceholder")}
-                  className={baselineInputClass}
+                  aria-invalid={Boolean(errorFor("height"))}
+                  className={inputClass("height")}
                 />
+                {errorText("height")}
               </div>
 
 

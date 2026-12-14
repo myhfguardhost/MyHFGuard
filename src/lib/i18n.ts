@@ -18,7 +18,10 @@ const resources = {
         helpSupport: "Help & Support",
         profile: "Profile",
         changePassword: "Change Password",
-        logout: "Logout"
+        logout: "Logout",
+        loggingOut: "Logging out...",
+        openMenu: "Open menu",
+        closeMenu: "Close menu"
       },
 
 
@@ -192,6 +195,10 @@ const resources = {
 
         weightScanner: {
           title: "Weight Scanner",
+          cameraUnsupported: "Camera access is not supported in this browser. Please use a modern browser or upload an image instead.",
+          cameraFailed: "Failed to access camera. Please check permissions or upload an image instead.",
+          correctExampleAlt: "Correct example photo of the weight display",
+          incorrectExampleAlt: "Incorrect example photo of the weight display",
           description:
             "Upload or capture a photo of the weight machine display. The detected value will fill in the weight field automatically.",
           uploadPhoto: "Upload weight machine photo",
@@ -280,6 +287,7 @@ const resources = {
             "Finish a video to unlock and claim {{coins}} coins. You may pause and continue watching and each video can only be claimed once.",
           reward: "Reward: {{coins}} coins",
           finishVideoToUnlock: "Finish the video to unlock the reward",
+          skipNotAllowed: "Skipping ahead is not allowed. Please keep watching.",
           addingCoins: "Adding Coins...",
           claimCoins: "Claim {{coins}} Coins",
           coinsAlreadyClaimed: "Coins already claimed",
@@ -655,6 +663,14 @@ const resources = {
           selectLabel: "Select Today Water Intake (8 cups)",
           selectedIntake: "Selected Intake",
           limitText: "Limit",
+          cupSize: "1 cup = 200ml",
+        },
+
+        calendar: {
+          water: "Water",
+          diet: "Diet",
+          missing: "Missing",
+          completed: "Completed",
         },
 
 
@@ -754,6 +770,26 @@ const resources = {
         failedToSaveProfile: "Failed to save profile.",
         profileSavedSuccessfully: "Profile saved successfully!",
         somethingWentWrongSaving: "Something went wrong while saving profile.",
+        dateOfBirth: "Date of Birth",
+        chooseDate: "Click to choose",
+        fixFields: "Please fix the fields marked in red.",
+        err: {
+          name: "Please enter a nickname of at least 2 letters.",
+          dobEmpty: "Please choose your date of birth.",
+          dobRange: "Please check your date of birth. Your age must be from 1 to 120.",
+          icEmpty: "Please enter your IC number.",
+          icLength: "A MyKad number has 12 digits, e.g. 850312-14-5678.",
+          icBirthDate: "The first 6 digits must be your birth date (YYMMDD). Please check them.",
+          icPlaceCode: "Digits 7 and 8 (place of birth) are not valid. Please check your IC.",
+          icMismatch: "Your IC number does not match your date of birth. Please check both.",
+          icTaken: "This IC number is already registered to another patient. Please check it, or ask the hospital staff for help.",
+          sys: "Please enter a valid systolic BP from 60 to 250.",
+          dia: "Please enter a valid diastolic BP from 30 to 150.",
+          sysAboveDia: "Systolic BP must be higher than diastolic BP.",
+          heartRate: "Please enter a valid heart rate from 30 to 220 bpm.",
+          dryWeight: "Please enter a valid dry weight from 20 to 300 kg.",
+          height: "Please enter a valid height from 100 to 250 cm.",
+        },
       },
 
 
@@ -783,7 +819,10 @@ const resources = {
         profile: "Profil",
         changePassword: "Tukar Kata Laluan",
         quickAccess: "Akses pantas",
-        logout: "Log Keluar"
+        logout: "Log Keluar",
+        loggingOut: "Sedang log keluar...",
+        openMenu: "Buka menu",
+        closeMenu: "Tutup menu"
       },
 
 
@@ -956,6 +995,10 @@ const resources = {
 
         weightScanner: {
           title: "Pengimbas Berat",
+          cameraUnsupported: "Akses kamera tidak disokong dalam pelayar ini. Sila gunakan pelayar moden atau muat naik gambar.",
+          cameraFailed: "Gagal mengakses kamera. Sila semak kebenaran atau muat naik gambar.",
+          correctExampleAlt: "Contoh gambar paparan berat yang betul",
+          incorrectExampleAlt: "Contoh gambar paparan berat yang salah",
           description:
             "Muat naik atau ambil gambar paparan mesin penimbang. Nilai yang dikesan akan diisi secara automatik dalam ruangan berat.",
           uploadPhoto: "Muat naik gambar mesin penimbang",
@@ -1044,6 +1087,7 @@ const resources = {
           "Habiskan video untuk membuka dan menuntut {{coins}} syiling. Anda boleh jeda dan sambung tontonan dan setiap video hanya boleh dituntut sekali.",
         reward: "Ganjaran: {{coins}} syiling",
         finishVideoToUnlock: "Habiskan video untuk membuka ganjaran",
+        skipNotAllowed: "Tidak boleh melangkau ke hadapan. Sila teruskan menonton.",
         addingCoins: "Sedang Menambah Syiling...",
         claimCoins: "Tuntut {{coins}} Syiling",
         coinsAlreadyClaimed: "Syiling telah dituntut",
@@ -1418,6 +1462,14 @@ const resources = {
             selectLabel: "Pilih Pengambilan Air Hari Ini (8 cawan)",
             selectedIntake: "Pengambilan Dipilih",
             limitText: "Had",
+            cupSize: "1 cawan = 200ml",
+          },
+
+          calendar: {
+            water: "Air",
+            diet: "Diet",
+            missing: "Tiada rekod",
+            completed: "Selesai",
           },
 
 
@@ -1519,6 +1571,26 @@ const resources = {
         failedToSaveProfile: "Gagal menyimpan profil.",
         profileSavedSuccessfully: "Profil berjaya disimpan!",
         somethingWentWrongSaving: "Sesuatu berlaku semasa menyimpan profil.",
+        dateOfBirth: "Tarikh Lahir",
+        chooseDate: "Klik untuk memilih",
+        fixFields: "Sila betulkan ruangan yang ditanda merah.",
+        err: {
+          name: "Sila masukkan nama panggilan sekurang-kurangnya 2 huruf.",
+          dobEmpty: "Sila pilih tarikh lahir anda.",
+          dobRange: "Sila semak tarikh lahir anda. Umur mesti dari 1 hingga 120.",
+          icEmpty: "Sila masukkan nombor IC anda.",
+          icLength: "Nombor MyKad mempunyai 12 digit, contoh 850312-14-5678.",
+          icBirthDate: "6 digit pertama mesti tarikh lahir anda (YYMMDD). Sila semak.",
+          icPlaceCode: "Digit ke-7 dan ke-8 (tempat lahir) tidak sah. Sila semak IC anda.",
+          icMismatch: "Nombor IC anda tidak sepadan dengan tarikh lahir anda. Sila semak kedua-duanya.",
+          icTaken: "Nombor IC ini sudah didaftarkan oleh pesakit lain. Sila semak, atau minta bantuan kakitangan hospital.",
+          sys: "Sila masukkan BP sistolik yang sah dari 60 hingga 250.",
+          dia: "Sila masukkan BP diastolik yang sah dari 30 hingga 150.",
+          sysAboveDia: "BP sistolik mesti lebih tinggi daripada BP diastolik.",
+          heartRate: "Sila masukkan kadar jantung yang sah dari 30 hingga 220 bpm.",
+          dryWeight: "Sila masukkan berat kering yang sah dari 20 hingga 300 kg.",
+          height: "Sila masukkan tinggi yang sah dari 100 hingga 250 cm.",
+        },
       },
 
 

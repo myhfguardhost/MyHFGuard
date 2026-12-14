@@ -23,7 +23,8 @@ import AdminTopBar from "@/components/admin/AdminTopBar";
 import { patientDisplayName } from "@/lib/patientName";
 import { cn } from "@/lib/utils";
 import {
-  checkField,
+  checkProfile,
+  friendlyProfileError,
   EMPTY_PROFILE_VALUES,
   FieldKey,
   FormValues,
@@ -185,11 +186,7 @@ export default function PatientList() {
     }
 
     if (fillProfile) {
-      const problems: Partial<Record<FieldKey, string>> = {};
-      for (const key of ALL_PROFILE_FIELDS) {
-        const problem = checkField(key, profileValues[key]);
-        if (problem) problems[key] = problem;
-      }
+      const problems = checkProfile(profileValues, ALL_PROFILE_FIELDS);
       if (Object.keys(problems).length) {
         setProfileErrors(problems);
         toast.error(Object.values(problems)[0] as string);
@@ -217,7 +214,7 @@ export default function PatientList() {
       resetCreateForm();
       await fetchPatients();
     } catch (error: any) {
-      toast.error(error?.message || "Failed to create patient account.");
+      toast.error(friendlyProfileError(error?.message || "Failed to create patient account."));
     } finally {
       setCreating(false);
     }

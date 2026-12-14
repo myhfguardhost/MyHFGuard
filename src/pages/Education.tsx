@@ -14,6 +14,7 @@ import {
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import {
+  getCurrentUserId,
   hasVideoReward,
   rewardUserForVideo,
   VIDEO_REWARD_COINS,
@@ -24,6 +25,37 @@ import {
   VIDEO_BASE_PATH,
   videoModules,
 } from "@/lib/educationVideos"
+
+/**
+ * Watch progress is kept in this browser, per account and per video, so a patient can close the
+ * video or refresh the page and carry on later. "done" stays true once the whole video was watched,
+ * so the Claim button is still there if they leave before claiming.
+ */
+type SavedProgress = { watched: number; done: boolean }
+
+function progressKey(userId: string, videoId: string) {
+  return `myhfguard.videoProgress.${userId}.${videoId}`
+}
+
+function readProgress(userId: string, videoId: string): SavedProgress {
+  try {
+    const saved = JSON.parse(localStorage.getItem(progressKey(userId, videoId)) ?? "null")
+    return {
+      watched: typeof saved?.watched === "number" ? saved.watched : 0,
+      done: saved?.done === true,
+    }
+  } catch {
+    return { watched: 0, done: false }
+  }
+}
+
+function writeProgress(userId: string, videoId: string, progress: SavedProgress) {
+  try {
+    localStorage.setItem(progressKey(userId, videoId), JSON.stringify(progress))
+  } catch {
+    // Storage full or blocked (private browsing): the video still plays, it just won't resume.
+  }
+}
 
 export default function Education() {
   const { t, i18n } = useTranslation()
@@ -36,6 +68,21 @@ export default function Education() {
   const [coinMessage, setCoinMessage] = React.useState("")
   // The video the patient clicked; it plays in a pop-up so only one video loads at a time.
   const [openVideo, setOpenVideo] = React.useState<EducationVideo | null>(null)
+  const [userId, setUserId] = React.useState<string | null>(null)
+
+  // Bring back videos already watched to the end on this browser, so their Claim button stays open.
+  React.useEffect(() => {
+    getCurrentUserId()
+      .then((id) => {
+        setUserId(id)
+        const done: Record<string, boolean> = {}
+        educationVideos.forEach((video) => {
+          if (readProgress(id, video.id).done) done[video.id] = true
+        })
+        setCompletedVideos((current) => ({ ...done, ...current }))
+      })
+      .catch(() => setUserId(null))
+  }, [])
 
   React.useEffect(() => {
     async function loadRewardStatus() {
@@ -266,6 +313,8 @@ export default function Education() {
                   key={`${isBm ? "ms" : "en"}-${openVideo.videoFile}`}
                   src={`${VIDEO_BASE_PATH}/${isBm ? "ms" : "en"}/${openVideo.videoFile}`}
                   title={isBm ? openVideo.titleMs : openVideo.title}
+                  userId={userId}
+                  videoId={openVideo.id}
                   onCompleted={() => markCompleted(openVideo.id)}
                 />
                 <VideoCoinReward
@@ -305,18 +354,55 @@ function countLabel(videos: EducationVideo[], isBm: boolean) {
  * Plays a video without letting the patient jump ahead, so coins cannot be earned by skipping.
  * Going back to rewatch a part is allowed. Playback speed stays at normal (1x).
  * Coins unlock only when the video reaches the end after being watched all the way through.
+ * Progress is saved (see SavedProgress), so the video carries on from where the patient stopped.
  */
 function NoSkipVideo({
   src,
   title,
+  userId,
+  videoId,
   onCompleted,
 }: {
   src: string
   title: string
+  userId: string | null
+  videoId: string
   onCompleted: () => void
 }) {
+  const { t } = useTranslation()
   // Furthest point (in seconds) the patient has actually watched.
   const watchedUntilRef = React.useRef(0)
+  const doneRef = React.useRef(false)
+  const lastSavedRef = React.useRef(0)
+  const [skipWarning, setSkipWarning] = React.useState(false)
+  const skipTimerRef = React.useRef<number>()
+
+  const save = React.useCallback(() => {
+    if (!userId) return
+    writeProgress(userId, videoId, { watched: watchedUntilRef.current, done: doneRef.current })
+  }, [userId, videoId])
+
+  // Save when the pop-up closes or the page is left.
+  React.useEffect(() => {
+    window.addEventListener("pagehide", save)
+    return () => {
+      window.removeEventListener("pagehide", save)
+      save()
+      window.clearTimeout(skipTimerRef.current)
+    }
+  }, [save])
+
+  function handleLoadedMetadata(event: React.SyntheticEvent<HTMLVideoElement>) {
+    const video = event.currentTarget
+    if (!userId) return
+    const saved = readProgress(userId, videoId)
+    doneRef.current = saved.done
+    // A finished video can be watched freely again; otherwise carry on from where they stopped.
+    watchedUntilRef.current = saved.done ? video.duration : Math.min(saved.watched, video.duration)
+    if (!saved.done && saved.watched > 3 && saved.watched < video.duration - 3) {
+      video.currentTime = saved.watched
+    }
+  }
 
   function handleTimeUpdate(event: React.SyntheticEvent<HTMLVideoElement>) {
     const video = event.currentTarget
@@ -325,12 +411,21 @@ function NoSkipVideo({
     if (video.currentTime <= watchedUntilRef.current + 2) {
       watchedUntilRef.current = Math.max(watchedUntilRef.current, video.currentTime)
     }
+    // Save every 5 seconds of playback.
+    if (Math.abs(video.currentTime - lastSavedRef.current) >= 5) {
+      lastSavedRef.current = video.currentTime
+      save()
+    }
   }
 
   function handleSeeking(event: React.SyntheticEvent<HTMLVideoElement>) {
     const video = event.currentTarget
     if (video.currentTime > watchedUntilRef.current + 1) {
       video.currentTime = watchedUntilRef.current
+      // Tell the patient why the video jumped back: a small red note for 2 seconds.
+      setSkipWarning(true)
+      window.clearTimeout(skipTimerRef.current)
+      skipTimerRef.current = window.setTimeout(() => setSkipWarning(false), 2000)
     }
   }
 
@@ -341,26 +436,45 @@ function NoSkipVideo({
 
   function handleEnded(event: React.SyntheticEvent<HTMLVideoElement>) {
     const video = event.currentTarget
-    if (watchedUntilRef.current >= video.duration - 2) onCompleted()
+    if (watchedUntilRef.current >= video.duration - 2) {
+      doneRef.current = true
+      save()
+      onCompleted()
+    }
   }
 
   return (
-    <video
-      src={src}
-      title={title}
-      controls
-      autoPlay
-      controlsList="nodownload noplaybackrate"
-      disablePictureInPicture
-      playsInline
-      preload="metadata"
-      className="aspect-video w-full bg-black"
-      onTimeUpdate={handleTimeUpdate}
-      onSeeking={handleSeeking}
-      onRateChange={handleRateChange}
-      onEnded={handleEnded}
-      onContextMenu={(event) => event.preventDefault()}
-    />
+    <div className="relative">
+      <video
+        src={src}
+        title={title}
+        controls
+        autoPlay
+        controlsList="nodownload noplaybackrate"
+        disablePictureInPicture
+        playsInline
+        preload="metadata"
+        className="aspect-video w-full bg-black"
+        onLoadedMetadata={handleLoadedMetadata}
+        onTimeUpdate={handleTimeUpdate}
+        onSeeking={handleSeeking}
+        onPause={save}
+        onRateChange={handleRateChange}
+        onEnded={handleEnded}
+        onContextMenu={(event) => event.preventDefault()}
+      />
+      <div
+        role="status"
+        aria-live="polite"
+        className={`pointer-events-none absolute left-1/2 top-3 w-max max-w-[92%] -translate-x-1/2 rounded-xl bg-black/75 px-3 py-1 text-center text-xs font-medium text-red-400 transition-opacity duration-300 ${
+          skipWarning ? "opacity-100" : "opacity-0"
+        }`}
+      >
+        {skipWarning
+          ? t("education.skipNotAllowed", { defaultValue: "Skipping ahead is not allowed. Please keep watching." })
+          : ""}
+      </div>
+    </div>
   )
 }
 

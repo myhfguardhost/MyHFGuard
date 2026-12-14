@@ -81,6 +81,10 @@ const translations: Record<Language, Record<string, string>> = {
 
     // exercise
     exerciseTitle: "My Exercise",
+    userNotFound: "Unable to identify user. Please log in again.",
+    latestExerciseLoaded: "Latest exercise data loaded.",
+    failedExerciseLoad: "Failed to load exercise data.",
+    noData: "No data",
     exerciseDesc: "Track your activity, monitor smart band data and improve safely over time.",
     weeklyGoal: "Weekly Goal",
     selectGoal: "Select one goal to focus on for this week.",
@@ -271,6 +275,10 @@ const translations: Record<Language, Record<string, string>> = {
 
     // exercise
     exerciseTitle: "Senaman Saya",
+    userNotFound: "Pengguna tidak dapat dikenal pasti. Sila log masuk semula.",
+    latestExerciseLoaded: "Data senaman terkini dimuatkan.",
+    failedExerciseLoad: "Gagal memuatkan data senaman.",
+    noData: "Tiada data",
     exerciseDesc: "Jejak aktiviti anda, pantau data smart band dan tingkatkan secara selamat dari masa ke masa.",
     weeklyGoal: "Matlamat Mingguan",
     selectGoal: "Pilih satu matlamat untuk minggu ini.",

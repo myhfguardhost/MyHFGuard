@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { AdminProfileUpdate, updateAdminPatientProfile } from "@/lib/api";
+import { checkIc, type IcProblem } from "@/lib/malaysianIc";
 
 export type FieldKey =
   | "fullName"
@@ -95,12 +96,55 @@ export function checkField(key: FieldKey, raw: string): string | null {
   return null;
 }
 
+const IC_MESSAGES: Record<IcProblem, string> = {
+  EMPTY: "Enter the IC number.",
+  LENGTH: "A MyKad number has 12 digits, e.g. 850312-14-5678.",
+  BIRTH_DATE: "The first 6 digits of the IC must be the birth date (YYMMDD).",
+  PLACE_CODE: "Digits 7 and 8 of the IC (place of birth) are not valid.",
+  DOES_NOT_MATCH_BIRTH_DATE: "The IC number does not match the date of birth.",
+};
+
+/**
+ * Checks the given fields, plus the checks that need two fields (same as the
+ * mobile app): the IC must be a valid MyKad that matches the date of birth, and
+ * systolic must be higher than diastolic. An old IC that is not a MyKad only
+ * blocks the save when the admin changes the IC itself.
+ */
+export function checkProfile(values: FormValues, keys: FieldKey[]): Partial<Record<FieldKey, string>> {
+  const problems: Partial<Record<FieldKey, string>> = {};
+  for (const key of keys) {
+    const problem = checkField(key, values[key]);
+    if (problem) problems[key] = problem;
+  }
+  const today = malaysiaTodayIso();
+  const icIsMyKad = checkIc(values.ic, null, today).ok;
+  if (!problems.ic && !problems.dateOfBirth && (keys.includes("ic") || (keys.includes("dateOfBirth") && icIsMyKad))) {
+    const result = checkIc(values.ic, values.dateOfBirth.trim() || null, today);
+    if ("problem" in result) problems.ic = IC_MESSAGES[result.problem];
+  }
+  if ((keys.includes("systolicBp") || keys.includes("diastolicBp")) && !problems.systolicBp && !problems.diastolicBp) {
+    if (Number(values.systolicBp) <= Number(values.diastolicBp)) problems.diastolicBp = "Systolic BP must be higher than diastolic BP.";
+  }
+  return problems;
+}
+
+/** Turns the server's duplicate-IC error into a clear message. */
+export function friendlyProfileError(message: string): string {
+  return /profiles_ic_unique/.test(message)
+    ? "This IC number is already registered to another patient."
+    : message;
+}
+
 /** Values as the server expects them (numbers for the number fields). */
 export function toProfileUpdate(values: FormValues, keys: FieldKey[]): AdminProfileUpdate {
   const changes: AdminProfileUpdate = {};
   for (const key of keys) {
     const value = values[key].trim();
-    if (key === "fullName" || key === "dateOfBirth" || key === "ic") changes[key] = value;
+    if (key === "ic") {
+      // Saved as YYMMDD-PB-####, like the app.
+      const result = checkIc(value, null, malaysiaTodayIso());
+      changes.ic = result.ok ? result.formatted : value;
+    } else if (key === "fullName" || key === "dateOfBirth") changes[key] = value;
     else changes[key] = Number(value);
   }
   return changes;
@@ -140,7 +184,7 @@ export function ProfileFieldsGrid({
         {field("dateOfBirth", "Date of birth", { type: "date", max: malaysiaTodayIso() })}
         {age !== null && !errors.dateOfBirth && <p className="mt-1 text-xs text-slate-500">Age: {age}</p>}
       </div>
-      {field("ic", "IC", { maxLength: 30 })}
+      {field("ic", "IC", { maxLength: 30, placeholder: "850312-14-5678" })}
       {field("systolicBp", "Systolic BP (mmHg)", { type: "number", inputMode: "numeric", min: 60, max: 250 })}
       {field("diastolicBp", "Diastolic BP (mmHg)", { type: "number", inputMode: "numeric", min: 30, max: 150 })}
       {field("heartRate", "Heart rate (bpm)", { type: "number", inputMode: "numeric", min: 30, max: 220 })}
@@ -177,7 +221,13 @@ export default function PatientProfileEditor({
   );
   const setField = (key: FieldKey, value: string) => {
     setValues((current) => ({ ...current, [key]: value }));
-    setErrors((current) => ({ ...current, [key]: undefined }));
+    // Changing the date of birth can fix an IC mismatch, and the BP fields depend on each other.
+    setErrors((current) => ({
+      ...current,
+      [key]: undefined,
+      ...(key === "dateOfBirth" ? { ic: undefined } : {}),
+      ...(key === "systolicBp" ? { diastolicBp: undefined } : {}),
+    }));
   };
 
   const save = async () => {
@@ -188,11 +238,7 @@ export default function PatientProfileEditor({
 
     // Only the fields the admin changed are checked and sent, so an old value
     // that is outside today's limits does not block other corrections.
-    const nextErrors: Partial<Record<FieldKey, string>> = {};
-    for (const key of changedKeys) {
-      const problem = checkField(key, values[key]);
-      if (problem) nextErrors[key] = problem;
-    }
+    const nextErrors = checkProfile(values, changedKeys);
     if (Object.keys(nextErrors).length) {
       setErrors(nextErrors);
       toast.error(Object.values(nextErrors)[0] as string);
@@ -208,7 +254,9 @@ export default function PatientProfileEditor({
       toast.success("Patient profile updated.");
       setOpen(false);
     } catch (error: any) {
-      toast.error(error?.message || "Failed to update the patient profile.");
+      const message = friendlyProfileError(error?.message || "Failed to update the patient profile.");
+      if (message !== error?.message) setErrors({ ic: message });
+      toast.error(message);
     } finally {
       setSaving(false);
     }
