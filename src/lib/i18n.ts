@@ -732,6 +732,20 @@ const resources = {
         },
       },
 
+      questionnaire: {
+        titleT1: "3-month questionnaire",
+        titleT2: "6-month questionnaire",
+        textT1: "You have used MyHFGuard for 3 months. Please take a few minutes to answer a short questionnaire about your experience. It helps us improve the app.",
+        textT2: "You have used MyHFGuard for 6 months. Please take a few minutes to answer a short questionnaire about your experience. It helps us improve the app.",
+        cardText: "is ready. Please fill it in when you have a few minutes.",
+        fillNow: "Fill in questionnaire",
+        later: "Remind me tomorrow",
+        submittedQuestion: "Have you submitted the questionnaire?",
+        submittedHint: "The questionnaire opened in a new tab. Press the button below after you press Submit there.",
+        yesSubmitted: "Yes, I have submitted it",
+        notYet: "Not yet, remind me tomorrow",
+      },
+
       profile: {
         myProfile: "My Profile",
         profileDesc: "Manage your personal, health and app preference information.",
@@ -1532,6 +1546,20 @@ const resources = {
         },
 
 
+      questionnaire: {
+        titleT1: "Soal selidik 3 bulan",
+        titleT2: "Soal selidik 6 bulan",
+        textT1: "Anda telah menggunakan MyHFGuard selama 3 bulan. Sila luangkan beberapa minit untuk menjawab soal selidik ringkas tentang pengalaman anda. Ia membantu kami menambah baik aplikasi.",
+        textT2: "Anda telah menggunakan MyHFGuard selama 6 bulan. Sila luangkan beberapa minit untuk menjawab soal selidik ringkas tentang pengalaman anda. Ia membantu kami menambah baik aplikasi.",
+        cardText: "sudah sedia. Sila isi apabila anda ada beberapa minit.",
+        fillNow: "Isi soal selidik",
+        later: "Ingatkan saya esok",
+        submittedQuestion: "Adakah anda sudah menghantar soal selidik?",
+        submittedHint: "Soal selidik dibuka dalam tab baharu. Tekan butang di bawah selepas anda menekan Hantar di sana.",
+        yesSubmitted: "Ya, saya sudah hantar",
+        notYet: "Belum, ingatkan saya esok",
+      },
+
       profile: {
         myProfile: "Profil Saya",
         profileDesc: "Urus maklumat peribadi, kesihatan dan pilihan aplikasi anda.",
@@ -1608,9 +1636,19 @@ const resources = {
 }
 
 
+// Start in the language the user chose last time, so a page reload does not switch half the site back to English.
+function savedLanguage(): "en" | "ms" {
+  try {
+    if (localStorage.getItem("lang") === "ms" || localStorage.getItem("appLanguage") === "BM") return "ms"
+  } catch {
+    // Storage is blocked (private mode); use English.
+  }
+  return "en"
+}
+
 i18n.use(initReactI18next).init({
   resources,
-  lng: "en",
+  lng: savedLanguage(),
   fallbackLng: "en",
   interpolation: {
     escapeValue: false,

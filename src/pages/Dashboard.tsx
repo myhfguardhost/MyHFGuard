@@ -18,6 +18,7 @@ import { supabase } from "@/lib/supabase"
 import { formatDistanceToNow, format } from "date-fns"
 import { ms } from "date-fns/locale"
 import { useLanguage } from "@/contexts/LanguageContext"
+import QuestionnairePrompt from "@/components/QuestionnairePrompt"
 
 
 const Dashboard = () => {
@@ -277,6 +278,8 @@ const Dashboard = () => {
             </AlertDescription>
           </Alert>
         )}
+
+        <QuestionnairePrompt />
 
         {notifications.some((item) => !item.read_at) && (
           <Alert className="mb-8 border-cyan-300 bg-cyan-50 dark:bg-cyan-950/30">
