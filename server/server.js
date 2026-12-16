@@ -324,7 +324,8 @@ app.get('/admin/patient-info', async (req, res) => {
   }
 })
 
-const getPatientsRoute = require('./routes/admin/getPatients')(supabase);
+const { createGetPatientsRoute, loadPatientRows, patientListFrom } = require('./routes/admin/getPatients');
+const getPatientsRoute = createGetPatientsRoute(supabase);
 app.get('/api/admin/patients', requireAdmin, getPatientsRoute);
 
 const PATIENT_LOGIN_DOMAIN = process.env.PATIENT_LOGIN_DOMAIN || 'patients.myhfguard.local'
@@ -341,19 +342,22 @@ function isValidAssignedUserId(value) {
   return /^[a-z0-9][a-z0-9._-]{2,29}$/.test(normalizeAssignedUserId(value))
 }
 
-function assignedUserIdNumber(value) {
-  const normalized = normalizeAssignedUserId(value)
-  if (!/^p\d{3,9}$/.test(normalized)) return null
-  const number = Number(normalized.slice(1))
+const USER_ID_PREFIX = { mobile: 'p', web: 'myhfg' }
+
+function assignedUserIdNumber(value, platform = 'mobile') {
+  const prefix = USER_ID_PREFIX[platform]
+  const match = normalizeAssignedUserId(value).match(/^([a-z]+)(\d{3,9})$/)
+  if (!match || match[1] !== prefix) return null
+  const number = Number(match[2])
   return Number.isSafeInteger(number) ? number : null
 }
 
-function formatAssignedUserId(number) {
+function formatAssignedUserId(number, platform = 'mobile') {
   const safeNumber = Math.max(1, Math.trunc(Number(number) || 1))
-  return `p${String(safeNumber).padStart(3, '0')}`
+  return `${USER_ID_PREFIX[platform]}${String(safeNumber).padStart(3, '0')}`
 }
 
-async function getNextAssignedUserId() {
+async function getNextAssignedUserId(platform = 'mobile') {
   const result = await supabase
     .from('patients')
     .select('assigned_user_id')
@@ -368,15 +372,15 @@ async function getNextAssignedUserId() {
     const id = normalizeAssignedUserId(row.assigned_user_id)
     if (!isValidAssignedUserId(id)) continue
     used.add(id)
-    const number = assignedUserIdNumber(id)
+    const number = assignedUserIdNumber(id, platform)
     if (number !== null) maximum = Math.max(maximum, number)
   }
 
   let candidateNumber = maximum + 1
-  let candidate = formatAssignedUserId(candidateNumber)
+  let candidate = formatAssignedUserId(candidateNumber, platform)
   while (used.has(candidate)) {
     candidateNumber += 1
-    candidate = formatAssignedUserId(candidateNumber)
+    candidate = formatAssignedUserId(candidateNumber, platform)
   }
   return candidate
 }
@@ -511,7 +515,8 @@ const DEFAULT_PATIENT_PASSWORD = "dontmiss@beat"
 // The User ID the next new patient will get, shown in the Add Patient form.
 app.get('/api/admin/patients/next-user-id', requireAdmin, async (req, res) => {
   try {
-    return res.json({ userId: (await getNextAssignedUserId()).toUpperCase() })
+    const platform = req.query.platform === 'web' ? 'web' : 'mobile'
+    return res.json({ userId: (await getNextAssignedUserId(platform)).toUpperCase() })
   } catch (error) {
     return res.status(400).json({ error: `Unable to generate the next User ID: ${error.message}` })
   }
@@ -522,19 +527,26 @@ app.post('/api/admin/patients', requireAdmin, async (req, res) => {
   let assignedUserId = normalizeAssignedUserId(body.userId)
   const useDefaultPassword = body.useDefaultPassword === true
   const password = useDefaultPassword ? DEFAULT_PATIENT_PASSWORD : String(body.password || '')
+  const platform = body.platform === 'web' ? 'web' : 'mobile'
 
-  // Optional: the admin fills in the whole profile for the patient. It is
-  // checked before the account is made, so a mistake creates nothing.
   let filledProfile = null
   if (body.profile && typeof body.profile === 'object') {
-    const { update, problems } = parseAdminProfileFields(body.profile, true)
+    const { update, problems } = parseAdminProfileFields(body.profile)
     if (problems.length) return res.status(400).json({ error: problems.join(' ') })
-    const bmi = bmiFrom(update.dry_weight, update.height)
-    filledProfile = { ...update, ...(bmi !== null ? { bmi } : {}), profile_completed: true, baseline_locked: true }
+    const filled = Object.fromEntries(Object.entries(update).filter(([, value]) => value !== null))
+    if (Object.keys(filled).length) {
+      const bmi = bmiFrom(filled.dry_weight, filled.height)
+      const complete = ADMIN_PROFILE_COLUMNS.every((column) => filled[column] !== undefined)
+      filledProfile = {
+        ...filled,
+        ...(bmi !== null ? { bmi } : {}),
+        ...(complete ? { profile_completed: true, baseline_locked: true } : {}),
+      }
+    }
   }
 
   try {
-    if (!assignedUserId) assignedUserId = await getNextAssignedUserId()
+    if (!assignedUserId) assignedUserId = await getNextAssignedUserId(platform)
   } catch (error) {
     return res.status(400).json({ error: `Unable to generate the next User ID: ${error.message}` })
   }
@@ -542,8 +554,8 @@ app.post('/api/admin/patients', requireAdmin, async (req, res) => {
   if (!isValidAssignedUserId(assignedUserId)) {
     return res.status(400).json({ error: 'User ID must be 3-30 characters using letters, numbers, dots, dashes or underscores.' })
   }
-  if (password.length < 8) {
-    return res.status(400).json({ error: 'Password must contain at least 8 characters.' })
+  if (password.length < 8 || password.length > 64) {
+    return res.status(400).json({ error: 'Password must be 8 to 64 characters.' })
   }
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return res.status(503).json({ error: 'Server setup is incomplete: add SUPABASE_SERVICE_ROLE_KEY in Render Environment and redeploy.' })
@@ -563,7 +575,7 @@ app.post('/api/admin/patients', requireAdmin, async (req, res) => {
     email,
     password,
     email_confirm: true,
-    app_metadata: { role: 'patient', assigned_user_id: assignedUserId },
+    app_metadata: { role: 'patient', assigned_user_id: assignedUserId, login_platform: platform },
     user_metadata: { assigned_user_id: assignedUserId }
   })
   if (created.error) return res.status(400).json({ error: created.error.message })
@@ -636,8 +648,8 @@ app.post('/api/admin/patients', requireAdmin, async (req, res) => {
       patient_id: user.id,
       user_id: user.id,
       assigned_user_id: assignedUserId,
-      profile_completed: Boolean(filledProfile),
-      full_name: filledProfile ? filledProfile.full_name : null,
+      profile_completed: Boolean(filledProfile && filledProfile.profile_completed),
+      full_name: (filledProfile && filledProfile.full_name) || null,
       target_steps: 3000
     },
     usedDefaultPassword: useDefaultPassword
@@ -981,6 +993,9 @@ async function updateAdminPatientTargetSteps(req, res) {
 app.patch('/api/admin/patients/:patientId/target-steps', requireAdmin, updateAdminPatientTargetSteps)
 app.post('/api/admin/patients/:patientId/target-steps', requireAdmin, updateAdminPatientTargetSteps)
 
+const { updateWaterLimit } = require('./routes/admin/waterLimit')
+app.post('/api/admin/patients/:patientId/water-limit', requireAdmin, updateWaterLimit(supabase))
+
 // Admin correction of the locked patient profile. Patients cannot change these
 // fields after submission; the lock trigger allows only service_role (this
 // server) and the Supabase Dashboard. Run
@@ -999,38 +1014,32 @@ function ageOnDate(birthIso, todayIso) {
   return age
 }
 
-// Checks the admin profile fields (same limits as the mobile app) and maps
-// them to profiles columns. With requireAll, every field must be given, as
-// when the admin fills in the whole profile while creating the account.
-const ADMIN_PROFILE_FIELDS = [
-  ['fullName', 'Nickname'],
-  ['dateOfBirth', 'Date of birth'],
-  ['ic', 'IC'],
-  ['systolicBp', 'Systolic BP'],
-  ['diastolicBp', 'Diastolic BP'],
-  ['heartRate', 'Heart rate'],
-  ['dryWeight', 'Dry weight'],
-  ['height', 'Height']
-]
+const ADMIN_PROFILE_COLUMNS = ['full_name', 'date_of_birth', 'ic', 'systolic_bp', 'diastolic_bp', 'heart_rate', 'dry_weight', 'height']
+const NICKNAME_MAX = 30
 
-function parseAdminProfileFields(body, requireAll = false) {
+function parseAdminProfileFields(body) {
   body = body || {}
   const has = (key) => Object.prototype.hasOwnProperty.call(body, key) && body[key] !== undefined
+  const textOf = (key) => (body[key] === null ? '' : String(body[key]).trim())
   const update = {}
   const problems = []
 
   if (has('fullName')) {
-    const name = String(body.fullName || '').trim()
-    if (name.length < 2 || name.length > 100) problems.push('Nickname must be 2 to 100 characters.')
+    const name = textOf('fullName')
+    if (!name) update.full_name = null
+    else if (name.length < 2 || name.length > NICKNAME_MAX) problems.push(`Nickname must be 2 to ${NICKNAME_MAX} characters.`)
     else update.full_name = name
   }
 
   if (has('dateOfBirth')) {
-    const dob = String(body.dateOfBirth || '').trim()
+    const dob = textOf('dateOfBirth')
     const today = malaysiaTodayIso()
     const parsed = /^\d{4}-\d{2}-\d{2}$/.test(dob) ? new Date(`${dob}T00:00:00Z`) : null
     const valid = parsed && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === dob
-    if (!valid) problems.push('Date of birth must be a real date (YYYY-MM-DD).')
+    if (!dob) {
+      update.date_of_birth = null
+      update.age = null
+    } else if (!valid) problems.push('Date of birth must be a real date (YYYY-MM-DD).')
     else if (dob > today) problems.push('Date of birth cannot be in the future.')
     else {
       const age = ageOnDate(dob, today)
@@ -1043,15 +1052,17 @@ function parseAdminProfileFields(body, requireAll = false) {
   }
 
   if (has('ic')) {
-    const ic = String(body.ic || '').trim()
-    if (ic.length < 5 || ic.length > 30) problems.push('IC must be 5 to 30 characters.')
+    const ic = textOf('ic')
+    if (!ic) update.ic = null
+    else if (!/^\d{4}$/.test(ic)) problems.push('IC must be the last 4 digits.')
     else update.ic = ic
   }
 
   const numberField = (key, column, label, min, max, integer) => {
     if (!has(key)) return
     const value = Number(body[key])
-    if (body[key] === '' || body[key] === null || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
+    if (textOf(key) === '') update[column] = null
+    else if (!Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
       problems.push(`${label} must be ${integer ? 'a whole number ' : ''}between ${min} and ${max}.`)
     } else {
       update[column] = value
@@ -1062,13 +1073,6 @@ function parseAdminProfileFields(body, requireAll = false) {
   numberField('heartRate', 'heart_rate', 'Heart rate', 30, 220, true)
   numberField('dryWeight', 'dry_weight', 'Dry weight', 20, 300, false)
   numberField('height', 'height', 'Height', 100, 250, false)
-
-
-  if (requireAll) {
-    for (const [key, label] of ADMIN_PROFILE_FIELDS) {
-      if (!has(key) || body[key] === '' || body[key] === null) problems.push(`${label} is required.`)
-    }
-  }
 
   return { update, problems: [...new Set(problems)] }
 }
@@ -1127,11 +1131,9 @@ async function updateAdminPatientProfile(req, res) {
   if (!current.data) return res.status(404).json({ error: 'This patient has not submitted a profile yet.' })
 
   if ('dry_weight' in update || 'height' in update) {
-    const weight = Number(update.dry_weight ?? current.data.dry_weight)
-    const heightCm = Number(update.height ?? current.data.height)
-    if (Number.isFinite(weight) && Number.isFinite(heightCm) && weight > 0 && heightCm > 0) {
-      update.bmi = Math.round((weight / ((heightCm / 100) * (heightCm / 100))) * 10) / 10
-    }
+    const weight = 'dry_weight' in update ? update.dry_weight : current.data.dry_weight
+    const heightCm = 'height' in update ? update.height : current.data.height
+    update.bmi = bmiFrom(weight, heightCm)
   }
 
   const result = await supabase
@@ -1416,24 +1418,33 @@ app.get('/api/admin/patient-full-data', requireAdmin, async (req, res) => {
       })
     }
 
-    const patient = await adminSafeSingle('patients', supabase.from('patients').select('*').eq('patient_id', patientId).maybeSingle(), errors)
-    const profileLookupIds = adminUniqueValues([
-      patientId,
-      patient && patient.user_id,
-      patient && patient.auth_user_id,
-      patient && patient.patient_id,
-      patient && patient.id,
-    ])
+    const loadPatient = adminSafeSingle('patients', supabase.from('patients').select('*').eq('patient_id', patientId).maybeSingle(), errors)
 
-    const profileQueries = []
-    for (const lookupId of profileLookupIds) {
-      profileQueries.push(() => supabase.from('profiles').select('*').eq('user_id', lookupId).maybeSingle())
-      profileQueries.push(() => supabase.from('profiles').select('*').eq('id', lookupId).maybeSingle())
-      profileQueries.push(() => supabase.from('profiles').select('*').eq('patient_id', lookupId).maybeSingle())
+    const loadProfile = async () => {
+      const direct = await supabase.from('profiles').select('*').eq('user_id', patientId).maybeSingle()
+      if (!direct.error && direct.data) return direct.data
+      const patient = await loadPatient
+      const profileLookupIds = adminUniqueValues([
+        patientId,
+        patient && patient.user_id,
+        patient && patient.auth_user_id,
+        patient && patient.patient_id,
+        patient && patient.id,
+      ])
+
+      const profileQueries = []
+      for (const lookupId of profileLookupIds) {
+        profileQueries.push(() => supabase.from('profiles').select('*').eq('user_id', lookupId).maybeSingle())
+        profileQueries.push(() => supabase.from('profiles').select('*').eq('id', lookupId).maybeSingle())
+        profileQueries.push(() => supabase.from('profiles').select('*').eq('patient_id', lookupId).maybeSingle())
+      }
+      const rows = await adminSafeFallback('profiles', profileQueries, errors)
+      return Array.isArray(rows) ? (rows[0] || null) : rows
     }
 
-    const [profileByUser, devices, deviceSync, hr, spo2, steps, distance, bp, weightDay, weightSamples, symptoms, waterSalt, medicationsFromTable, reminders, exerciseGoals] = await Promise.all([
-      adminSafeFallback('profiles', profileQueries, errors).then((rows) => Array.isArray(rows) ? (rows[0] || null) : rows),
+    const [patient, profileByUser, devices, deviceSync, hr, spo2, steps, distance, bp, weightDay, weightSamples, symptoms, waterSalt, medicationsFromTable, medicineHistory, reminders, exerciseGoals] = await Promise.all([
+      loadPatient,
+      loadProfile(),
       adminSafeQuery('devices', supabase.from('devices').select('*').eq('patient_id', patientId).limit(30), errors),
       adminSafeQuery('device_sync_status', supabase.from('device_sync_status').select('*').eq('patient_id', patientId).limit(30), errors),
       adminSafeQuery('hr_day', supabase.from('hr_day').select('*').eq('patient_id', patientId).gte('date', startDate).lte('date', endDate).order('date', { ascending: true }), errors),
@@ -1449,6 +1460,7 @@ app.get('/api/admin/patient-full-data', requireAdmin, async (req, res) => {
         () => supabase.from('water_salt_logs').select('*').eq('patient_id', patientId).gte('date', startDate).lte('date', endDate).order('date', { ascending: false }).limit(200),
       ], errors),
       adminSafeQuery('medication', supabase.from('medication').select('*').eq('patient_id', patientId).limit(200), errors),
+      adminSafeQuery('medicine_history', supabase.from('medicine_history').select('id,medicine_name,dose,timing,effective_from,effective_to').eq('patient_id', patientId).order('effective_from', { ascending: true }).limit(1000), errors),
       adminSafeQuery('reminders', supabase.from('reminders').select('*').eq('patient_id', patientId).limit(200), errors),
       adminSafeQuery(
         'exercise_goals',
@@ -1489,7 +1501,7 @@ app.get('/api/admin/patient-full-data', requireAdmin, async (req, res) => {
       deviceSync,
       summary,
       vitals: { hr, spo2, steps, distance, bp, weight: weightDay, weightSamples },
-      logs: { symptoms, waterSalt, medications, reminders },
+      logs: { symptoms, waterSalt, medications, medicineHistory, reminders },
       exerciseGoals,
       errors,
     })
@@ -1499,6 +1511,176 @@ app.get('/api/admin/patient-full-data', requireAdmin, async (req, res) => {
   }
 })
 
+async function adminFetchAll(label, buildQuery, errors) {
+  const rows = []
+  try {
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await buildQuery().range(from, from + 999)
+      if (error) throw error
+      rows.push(...(data || []))
+      if (!data || data.length < 1000) return rows
+    }
+  } catch (error) {
+    console.warn(`[admin/overview] ${label}: ${error.message}`)
+    errors[label] = error.message
+    return []
+  }
+}
+
+function adminGroupByPatient(rows) {
+  const map = new Map()
+  for (const row of rows) {
+    if (!map.has(row.patient_id)) map.set(row.patient_id, [])
+    map.get(row.patient_id).push(row)
+  }
+  return (patientId) => map.get(patientId) || []
+}
+
+async function adminLoadLogs(startDate, endDate, errors) {
+  const byDay = (table, column) => adminFetchAll(table, () => supabase.from(table).select('*')
+    .gte(column, startDate).lte(column, endDate)
+    .order(column, { ascending: true }).order('id', { ascending: true }), errors)
+
+  const [bp, weight, weightSamples, symptoms, waterSalt] = await Promise.all([
+    adminFetchAll('bp_readings', () => supabase.from('bp_readings').select('*')
+      .gte('reading_date', startDate).lte('reading_date', endDate)
+      .order('reading_date', { ascending: true }).order('reading_time', { ascending: true }).order('id', { ascending: true }), errors),
+    adminFetchAll('weight_day', () => supabase.from('weight_day').select('*')
+      .gte('date', startDate).lte('date', endDate)
+      .order('date', { ascending: true }).order('patient_id', { ascending: true }), errors),
+    adminFetchAll('weight_sample', () => supabase.from('weight_sample').select('*')
+      .gte('time_ts', `${startDate}T00:00:00+08:00`).lte('time_ts', `${endDate}T23:59:59.999+08:00`)
+      .order('time_ts', { ascending: false }).order('id', { ascending: true }), errors),
+    byDay('symptom_log', 'date'),
+    byDay('water_salt_logs', 'entry_date'),
+  ])
+  symptoms.reverse()
+  waterSalt.reverse()
+
+  return {
+    bp: adminGroupByPatient(bp),
+    weight: adminGroupByPatient(weight),
+    weightSamples: adminGroupByPatient(weightSamples),
+    symptoms: adminGroupByPatient(symptoms),
+    waterSalt: adminGroupByPatient(waterSalt),
+  }
+}
+
+function adminWeeklyStatus(endDate, { bp, weight, weightSamples, symptoms, waterSalt }) {
+  const map = {}
+  const day = new Date(`${endDate}T00:00:00.000Z`)
+  day.setUTCDate(day.getUTCDate() - 6)
+  for (let i = 0; i < 7; i += 1) {
+    map[day.toISOString().slice(0, 10)] = { has_weight: false, has_symptoms: false, has_bp: false, has_water_diet: false }
+    day.setUTCDate(day.getUTCDate() + 1)
+  }
+  const mark = (rows, key, dateOf) => rows.forEach((row) => {
+    const entry = map[dateOf(row)]
+    if (entry) entry[key] = true
+  })
+  mark(weight, 'has_weight', (row) => row.date)
+  mark(weightSamples, 'has_weight', (row) => toDateWithOffset(row.time_ts, 480))
+  mark(bp, 'has_bp', (row) => row.reading_date)
+  mark(symptoms, 'has_symptoms', (row) => row.date)
+  mark(waterSalt, 'has_water_diet', (row) => row.entry_date)
+  return map
+}
+
+app.get('/api/admin/overview', requireAdmin, async (req, res) => {
+  const isDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))
+  const endDate = isDate(req.query.endDate) ? req.query.endDate : malaysiaTodayIso()
+  const start = new Date(`${endDate}T00:00:00.000Z`)
+  start.setUTCDate(start.getUTCDate() - 6)
+  const startDate = start.toISOString().slice(0, 10)
+  const logsStart = isDate(req.query.logsStart) ? req.query.logsStart : null
+  const logsEnd = isDate(req.query.logsEnd) ? req.query.logsEnd : endDate
+  const errors = {}
+
+  try {
+    if (supabaseMock) return res.status(200).json({ range: { startDate, endDate }, patients: [], data: {}, errors })
+
+    const daily = (table) => adminFetchAll(table, () => supabase.from(table).select('*')
+      .gte('date', startDate).lte('date', endDate)
+      .order('date', { ascending: true }).order('patient_id', { ascending: true }), errors).then(adminGroupByPatient)
+    const all = (table, key) => adminFetchAll(table, () => supabase.from(table).select('*')
+      .order('patient_id', { ascending: true }).order(key, { ascending: true }), errors).then(adminGroupByPatient)
+
+    const [base, hr, spo2, steps, distance, logs, longLogs, devices, medicationRows, reminders, goals] = await Promise.all([
+      loadPatientRows(supabase),
+      daily('hr_day'),
+      daily('spo2_day'),
+      daily('steps_day'),
+      daily('distance_day'),
+      adminLoadLogs(startDate, endDate, errors),
+      logsStart ? adminLoadLogs(logsStart, logsEnd, errors) : null,
+      all('devices', 'device_id'),
+      all('medication', 'id'),
+      all('reminders', 'id'),
+      all('exercise_goals', 'id'),
+    ])
+
+    const syncOf = adminGroupByPatient(base.deviceSync)
+    const data = {}
+
+    for (const patient of base.patients) {
+      const id = patient.patient_id
+      const profile = { ...(base.profiles.get(id) || {}) }
+      if (profile.ic) profile.ic = String(profile.ic).slice(-4)
+      const own = (source) => ({
+        bp: source.bp(id),
+        weight: source.weight(id),
+        weightSamples: source.weightSamples(id),
+        symptoms: source.symptoms(id),
+        waterSalt: source.waterSalt(id),
+      })
+      const week = own(logs)
+      const medications = medicationRows(id).length ? medicationRows(id) : adminMedicationRowsFromProfile(profile)
+      const deviceSync = syncOf(id)
+
+      data[id] = {
+        patientId: id,
+        range: { startDate, endDate },
+        patient,
+        profile: profile.user_id ? profile : null,
+        devices: devices(id),
+        deviceSync,
+        summary: adminBuildFullSummary({
+          hr: hr(id),
+          spo2: spo2(id),
+          steps: steps(id),
+          distance: distance(id),
+          bp: week.bp,
+          weightDay: week.weight,
+          weightSamples: week.weightSamples,
+          waterSalt: week.waterSalt,
+          symptoms: week.symptoms,
+          medications,
+          reminders: reminders(id),
+          deviceSync,
+        }),
+        vitals: {
+          hr: hr(id),
+          spo2: spo2(id),
+          steps: steps(id),
+          distance: distance(id),
+          bp: week.bp,
+          weight: week.weight,
+          weightSamples: week.weightSamples,
+        },
+        logs: { symptoms: week.symptoms, waterSalt: week.waterSalt, medications, reminders: reminders(id) },
+        exerciseGoals: goals(id).sort((a, b) => String(b.week_key).localeCompare(String(a.week_key))).slice(0, 12),
+        weeklyStatus: adminWeeklyStatus(endDate, week),
+        longLogs: longLogs ? own(longLogs) : null,
+        errors,
+      }
+    }
+
+    return res.status(200).json({ range: { startDate, endDate }, patients: patientListFrom(base), data, errors })
+  } catch (error) {
+    console.error('[api/admin/overview] error:', error)
+    return res.status(500).json({ error: 'Failed to load the patient overview', details: error.message })
+  }
+})
 
 // Admin login endpoint
 const adminLoginRoute = require('./routes/admin/login')(supabase);
@@ -2371,28 +2553,13 @@ app.get('/patient/weekly-status', async (req, res) => {
     const sampleEnd = new Date(`${endStr}T00:00:00+08:00`)
     sampleEnd.setUTCDate(sampleEnd.getUTCDate() + 1)
 
-    const [w, weightSamples, bp, symptoms] = await Promise.all([
+    const [w, weightSamples, bp, symptoms, waterDiet] = await Promise.all([
       supabase.from('weight_day').select('date').eq('patient_id', patientId).gte('date', startStr).lte('date', endStr),
       supabase.from('weight_sample').select('time_ts').eq('patient_id', patientId).gte('time_ts', sampleStart.toISOString()).lt('time_ts', sampleEnd.toISOString()),
       supabase.from('bp_readings').select('reading_date').eq('patient_id', patientId).gte('reading_date', startStr).lte('reading_date', endStr),
       supabase.from('symptom_log').select('date').eq('patient_id', patientId).gte('date', startStr).lte('date', endStr),
+      supabase.from('water_salt_logs').select('entry_date').eq('patient_id', patientId).gte('entry_date', startStr).lte('entry_date', endStr),
     ])
-
-    let waterDiet = await supabase
-      .from('water_salt_logs')
-      .select('entry_date')
-      .eq('patient_id', patientId)
-      .gte('entry_date', startStr)
-      .lte('entry_date', endStr)
-
-    if (waterDiet.error) {
-      waterDiet = await supabase
-        .from('water_salt_logs')
-        .select('date')
-        .eq('patient_id', patientId)
-        .gte('date', startStr)
-        .lte('date', endStr)
-    }
 
     ;(w.data || []).forEach((x) => {
       if (map[x.date]) map[x.date].has_weight = true
@@ -2412,7 +2579,7 @@ app.get('/patient/weekly-status', async (req, res) => {
     })
 
     ;(waterDiet.data || []).forEach((x) => {
-      const key = x.entry_date || x.date
+      const key = x.entry_date
       if (map[key]) map[key].has_water_diet = true
     })
 
@@ -2442,47 +2609,36 @@ app.get('/patient/summary', async (req, res) => {
   }
     return res.status(200).json({ summary })
   }
-  const hr = await supabase.from('hr_day').select('date,hr_avg').eq('patient_id', pid).order('date', { ascending: false }).limit(1)
+  const [hr, st, dist, bp, wt, profileResult, sync] = await Promise.all([
+    supabase.from('hr_day').select('date,hr_avg').eq('patient_id', pid).order('date', { ascending: false }).limit(1),
+    supabase.from('steps_day').select('date,steps_total').eq('patient_id', pid).order('date', { ascending: false }).limit(1),
+    supabase.from('distance_day').select('date,meters_total').eq('patient_id', pid).order('date', { ascending: false }).limit(1),
+    supabase.from('bp_readings').select('systolic,diastolic,pulse').eq('patient_id', pid).order('reading_date', { ascending: false }).order('reading_time', { ascending: false }).limit(1),
+    supabase.from('weight_day').select('date,kg_avg').eq('patient_id', pid).order('date', { ascending: false }).limit(1),
+    supabase.from('profiles').select('target_steps').eq('user_id', pid).maybeSingle(),
+    supabase.from('device_sync_status').select('last_sync_ts,updated_at').eq('patient_id', pid).order('last_sync_ts', { ascending: false }).limit(1),
+  ])
   if (hr.error) return res.status(400).json({ error: hr.error.message })
-  const row = (hr.data && hr.data[0]) || null
-  const st = await supabase.from('steps_day').select('date,steps_total').eq('patient_id', pid).order('date', { ascending: false }).limit(1)
   if (st.error) return res.status(400).json({ error: st.error.message })
-  const srow = (st.data && st.data[0]) || null
-  const dist = await supabase.from('distance_day').select('date,meters_total').eq('patient_id', pid).order('date', { ascending: false }).limit(1)
-  const drow = (dist.data && dist.data[0]) || null
-  const bp = await supabase.from('bp_readings').select('systolic,diastolic,pulse').eq('patient_id', pid).order('reading_date', { ascending: false }).order('reading_time', { ascending: false }).limit(1)
-  const bpRow = (bp.data && bp.data[0]) || null
-  const wt = await supabase.from('weight_day').select('date,kg_avg').eq('patient_id', pid).order('date', { ascending: false }).limit(1)
-  const wRow = (wt.data && wt.data[0]) || null
-
-  const profileResult = await supabase
-    .from('profiles')
-    .select('target_steps')
-    .eq('user_id', pid)
-    .maybeSingle()
-
   if (profileResult.error) {
-    console.error(
-      '[patient/summary] Failed to load target steps:',
-      profileResult.error.message
-    )
+    console.error('[patient/summary] Failed to load target steps:', profileResult.error.message)
   }
+  const row = (hr.data && hr.data[0]) || null
+  const srow = (st.data && st.data[0]) || null
+  const drow = (dist.data && dist.data[0]) || null
+  const bpRow = (bp.data && bp.data[0]) || null
+  const wRow = (wt.data && wt.data[0]) || null
+  const targetSteps = Number(profileResult.data?.target_steps ?? 3000)
 
-  const targetSteps = Number(
-    profileResult.data?.target_steps ?? 3000
-  )
-
-  let lastSyncTs = null
-  try {
-    const sync = await supabase.from('device_sync_status').select('last_sync_ts,updated_at').eq('patient_id', pid).order('last_sync_ts', { ascending: false }).limit(1)
-    const srow2 = (sync.data && sync.data[0]) || null
-    lastSyncTs = (srow2 && (srow2.last_sync_ts || srow2.updated_at)) || null
-  } catch (_) { }
+  const syncRow = (sync.data && sync.data[0]) || null
+  let lastSyncTs = (syncRow && (syncRow.last_sync_ts || syncRow.updated_at)) || null
   if (!lastSyncTs) {
     try {
-      const hrLast = await supabase.from('hr_sample').select('time_ts').eq('patient_id', pid).order('time_ts', { ascending: false }).limit(1)
-      const stepsLast = await supabase.from('steps_event').select('end_ts').eq('patient_id', pid).order('end_ts', { ascending: false }).limit(1)
-      const distLast = await supabase.from('distance_event').select('end_ts').eq('patient_id', pid).order('end_ts', { ascending: false }).limit(1)
+      const [hrLast, stepsLast, distLast] = await Promise.all([
+        supabase.from('hr_sample').select('time_ts').eq('patient_id', pid).order('time_ts', { ascending: false }).limit(1),
+        supabase.from('steps_event').select('end_ts').eq('patient_id', pid).order('end_ts', { ascending: false }).limit(1),
+        supabase.from('distance_event').select('end_ts').eq('patient_id', pid).order('end_ts', { ascending: false }).limit(1),
+      ])
       const candidates = []
       const hrTs = hrLast && hrLast.data && hrLast.data[0] && hrLast.data[0].time_ts
       const stTs = stepsLast && stepsLast.data && stepsLast.data[0] && stepsLast.data[0].end_ts
@@ -2540,52 +2696,53 @@ app.get('/patient/vitals', async (req, res) => {
       start.setUTCDate(start.getUTCDate() - 6)
       const startS = start.toISOString().slice(0, 10)
 
-      const hr = await supabase
-        .from('hr_day')
-        .select('date,hr_min,hr_max,hr_avg')
-        .eq('patient_id', pid)
-        .gte('date', startS)
-        .lte('date', endS)
-        .order('date', { ascending: true })
+      const [hr, spo2, steps, bp, weightDay] = await Promise.all([
+        supabase
+          .from('hr_day')
+          .select('date,hr_min,hr_max,hr_avg')
+          .eq('patient_id', pid)
+          .gte('date', startS)
+          .lte('date', endS)
+          .order('date', { ascending: true }),
+        supabase
+          .from('spo2_day')
+          .select('date,spo2_min,spo2_max,spo2_avg')
+          .eq('patient_id', pid)
+          .gte('date', startS)
+          .lte('date', endS)
+          .order('date', { ascending: true }),
+        supabase
+          .from('steps_day')
+          .select('date,steps_total')
+          .eq('patient_id', pid)
+          .gte('date', startS)
+          .lte('date', endS)
+          .order('date', { ascending: true }),
+        supabase
+          .from('bp_readings')
+          .select('reading_date,reading_time,systolic,diastolic,pulse')
+          .eq('patient_id', pid)
+          .gte('reading_date', startS)
+          .lte('reading_date', endS)
+          .order('reading_date', { ascending: true })
+          .order('reading_time', { ascending: true }),
+        supabase
+          .from('weight_day')
+          .select('date,kg_avg')
+          .eq('patient_id', pid)
+          .gte('date', startS)
+          .lte('date', endS)
+          .order('date', { ascending: true }),
+      ])
       if (hr.error) return res.status(400).json({ error: hr.error.message })
 
-      const spo2 = await supabase
-        .from('spo2_day')
-        .select('date,spo2_min,spo2_max,spo2_avg')
-        .eq('patient_id', pid)
-        .gte('date', startS)
-        .lte('date', endS)
-        .order('date', { ascending: true })
       if (spo2.error) return res.status(400).json({ error: spo2.error.message })
 
-      const steps = await supabase
-        .from('steps_day')
-        .select('date,steps_total')
-        .eq('patient_id', pid)
-        .gte('date', startS)
-        .lte('date', endS)
-        .order('date', { ascending: true })
       if (steps.error) return res.status(400).json({ error: steps.error.message })
 
-      // Fetch BP readings for the week
-      const bp = await supabase
-        .from('bp_readings')
-        .select('reading_date,reading_time,systolic,diastolic,pulse')
-        .eq('patient_id', pid)
-        .gte('reading_date', startS)
-        .lte('reading_date', endS)
-        .order('reading_date', { ascending: true })
-        .order('reading_time', { ascending: true })
       if (bp.error) return res.status(400).json({ error: bp.error.message })
 
       // Fetch weight from weight_day first, then fallback to weight_sample
-      const weightDay = await supabase
-        .from('weight_day')
-        .select('date,kg_avg')
-        .eq('patient_id', pid)
-        .gte('date', startS)
-        .lte('date', endS)
-        .order('date', { ascending: true })
 
       let weightData = []
       let weightError = weightDay.error || null
@@ -3677,8 +3834,12 @@ function malaysiaNotificationClock(now = new Date()) {
   return { date: local.toISOString().slice(0, 10), minutes: local.getUTCHours() * 60 + local.getUTCMinutes() }
 }
 
+const { createPushSender } = require('./routes/pushNotifications')
+const wakePatientPhones = supabaseMock ? async () => {} : createPushSender(supabase)
+
 async function insertPatientNotification(row) {
   const result = await supabase.from('patient_notifications').upsert(row, { onConflict: 'dedupe_key', ignoreDuplicates: true }).select()
+  if (result.data?.length && row.notification_type !== 'low_steps') wakePatientPhones(row.patient_id)
   return { data: result.data?.[0] || null, error: result.error }
 }
 
@@ -3740,6 +3901,10 @@ app.patch('/patient/notifications/:id/read', requirePatientSelf, async (req, res
   return res.json({ ok: true })
 })
 
+const { listHandledAlerts, saveHandledAlert } = require('./routes/admin/handledAlerts')
+app.get('/api/admin/handled-alerts', requireAdmin, listHandledAlerts(supabase))
+app.post('/api/admin/handled-alerts', requireAdmin, saveHandledAlert(supabase))
+
 app.post('/api/admin/patient-notifications', requireAdmin, async (req, res) => {
   const { patientId, title, message, alertType, sourceAlertId } = req.body || {}
   if (!patientId || !title || !message) return res.status(400).json({ error: 'patientId, title and message are required' })
@@ -3762,6 +3927,7 @@ app.post('/api/admin/patient-notifications', requireAdmin, async (req, res) => {
   const result = await supabase.from('patient_notifications').insert(row).select().maybeSingle()
   if (result.error) return res.status(400).json({ error: result.error.message })
   if (!result.data) return res.status(500).json({ error: 'The notification was not saved. Please try again.' })
+  wakePatientPhones(patientId)
   return res.status(201).json({ notification: result.data, delivery: 'in_app' })
 })
 

@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import AdminConfirmDialog from "@/components/admin/AdminConfirmDialog";
+import { englishDate, englishDateTime } from "@/lib/adminDate";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { createAdminPatientAccount, deletePatientPermanently, getNextPatientUserId, getPatients, PatientProfile } from "@/lib/api";
+import { createAdminPatientAccount, deletePatientPermanently, PatientProfile } from "@/lib/api";
+import { clearAdminCache, loadPatients, nextUserId, savedPatients, type LoginPlatform } from "@/lib/adminOverview";
 import {
   Table,
   TableBody,
@@ -60,11 +63,11 @@ function LastSyncCell({ value }: { value?: string | null }) {
   const hours = (Date.now() - new Date(value).getTime()) / 3600000;
   const stale = hours > STALE_SYNC_HOURS;
   return (
-    <div title={new Date(value).toLocaleString()}>
+    <div title={englishDateTime(value)}>
       <p className={cn("text-sm font-medium", stale ? "text-amber-700" : "text-slate-800")}>
         {timeAgo(value)}
       </p>
-      <p className="text-xs text-slate-500">{new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>
+      <p className="text-xs text-slate-500">{englishDateTime(value)}</p>
     </div>
   );
 }
@@ -72,19 +75,24 @@ type SortState = { column: SortColumn; direction: "asc" | "desc" };
 
 const ALL_PROFILE_FIELDS = Object.keys(EMPTY_PROFILE_VALUES) as FieldKey[];
 
-function choiceClass(selected: boolean) {
-  return selected
-    ? "border-blue-500 bg-blue-50 text-blue-800 ring-1 ring-blue-500"
-    : "border-slate-200 bg-white text-slate-700 hover:border-slate-300";
+const PASSWORD_MAX = 64;
+
+function Choice({ name, checked, onSelect, children }: { name: string; checked: boolean; onSelect: () => void; children: ReactNode }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-800">
+      <input type="radio" name={name} checked={checked} onChange={onSelect} className="h-4 w-4 accent-blue-600" />
+      {children}
+    </label>
+  );
 }
 
 export default function PatientList() {
-  const [patients, setPatients] = useState<PatientProfile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [patients, setPatients] = useState<PatientProfile[]>(() => savedPatients() || []);
+  const [loading, setLoading] = useState(() => !savedPatients());
+  const [refreshing, setRefreshing] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [nextUserId, setNextUserId] = useState("");
-  const [loadingNextUserId, setLoadingNextUserId] = useState(false);
+  const [platform, setPlatform] = useState<LoginPlatform>("mobile");
   const [passwordMode, setPasswordMode] = useState<"default" | "custom">("default");
   const [newPassword, setNewPassword] = useState("");
   const [fillProfile, setFillProfile] = useState(false);
@@ -130,16 +138,13 @@ export default function PatientList() {
 
   const fetchPatients = async () => {
     try {
-      setLoading(true);
-      const data = await getPatients();
-      const sortedPatients = [...(data.patients || [])].sort((a: any, b: any) => {
-        return getDateTime(b.created_at) - getDateTime(a.created_at);
-      });
-      setPatients(sortedPatients);
+      setRefreshing(true);
+      setPatients(await loadPatients());
     } catch (error: any) {
       toast.error(error.message || "Failed to fetch patients");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -150,6 +155,7 @@ export default function PatientList() {
   };
 
   const resetCreateForm = () => {
+    setPlatform("mobile");
     setPasswordMode("default");
     setNewPassword("");
     setFillProfile(false);
@@ -157,21 +163,10 @@ export default function PatientList() {
     setProfileErrors({});
   };
 
-  // Show the User ID the server will give, e.g. P011 after P010.
-  const openCreateDialog = async (open: boolean) => {
+  const openCreateDialog = (open: boolean) => {
     if (creating) return;
+    if (open) resetCreateForm();
     setCreateOpen(open);
-    if (!open) return;
-    resetCreateForm();
-    setNextUserId("");
-    try {
-      setLoadingNextUserId(true);
-      setNextUserId(await getNextPatientUserId());
-    } catch (error: any) {
-      toast.error(error?.message || "Unable to get the next User ID.");
-    } finally {
-      setLoadingNextUserId(false);
-    }
   };
 
   const setProfileField = (key: FieldKey, value: string) => {
@@ -180,8 +175,8 @@ export default function PatientList() {
   };
 
   const createPatient = async () => {
-    if (passwordMode === "custom" && newPassword.length < 8) {
-      toast.error("Password must contain at least 8 characters.");
+    if (passwordMode === "custom" && (newPassword.length < 8 || newPassword.length > PASSWORD_MAX)) {
+      toast.error(`Password must be 8 to ${PASSWORD_MAX} characters.`);
       return;
     }
 
@@ -200,11 +195,12 @@ export default function PatientList() {
       // No User ID is sent: the server gives the next free one, so two admins
       // adding patients at the same time can never get the same ID.
       const result = await createAdminPatientAccount({
+        platform,
         ...(passwordMode === "default" ? { useDefaultPassword: true } : { password: newPassword }),
         ...(fillProfile ? { profile: toProfileUpdate(profileValues, ALL_PROFILE_FIELDS) } : {}),
       });
 
-      const createdUserId = String(result.patient?.assigned_user_id || nextUserId).toUpperCase();
+      const createdUserId = String(result.patient?.assigned_user_id || nextUserId(patients, platform)).toUpperCase();
       toast.success(
         passwordMode === "default"
           ? `Patient account ${createdUserId} created with the default password.`
@@ -212,6 +208,7 @@ export default function PatientList() {
       );
       setCreateOpen(false);
       resetCreateForm();
+      clearAdminCache();
       await fetchPatients();
     } catch (error: any) {
       toast.error(friendlyProfileError(error?.message || "Failed to create patient account."));
@@ -228,12 +225,14 @@ export default function PatientList() {
     });
   };
 
+  const [patientToDelete, setPatientToDelete] = useState<PatientProfile | null>(null);
+
   const permanentlyDeletePatient = async (patient: PatientProfile) => {
     if (!unlockedPatients.has(patient.patient_id)) return;
-    if (window.prompt("Type DELETE to permanently delete this patient and all records.") !== "DELETE") return;
     try {
       setDeletingPatientId(patient.patient_id);
       await deletePatientPermanently(patient.patient_id);
+      clearAdminCache();
       setPatients((current) => current.filter((row) => row.patient_id !== patient.patient_id));
       toast.success("Patient permanently deleted.");
     } catch (error: any) {
@@ -252,6 +251,7 @@ export default function PatientList() {
               title="Patient List"
               subtitle="View registered patients and open their health records."
               onRefresh={fetchPatients}
+              refreshing={refreshing}
               onMenuClick={() => setSidebarOpen((prev) => !prev)}
               showExport={false}
             />
@@ -294,67 +294,60 @@ export default function PatientList() {
                           <DialogHeader>
                             <DialogTitle>Add Patient</DialogTitle>
                             <DialogDescription>
-                              Create a login for a new patient. You can also fill in their profile for them.
+                              Create a login for a new patient.
                             </DialogDescription>
                           </DialogHeader>
 
                           <div className="space-y-5 py-2">
-                            <div className="space-y-1.5">
-                              <Label>User ID</Label>
-                              <div className="flex h-10 items-center rounded-md border border-slate-200 bg-slate-50 px-3 font-mono text-sm text-slate-900">
-                                {loadingNextUserId ? (
-                                  <span className="flex items-center gap-2 font-sans text-slate-500">
-                                    <Loader2 className="h-4 w-4 animate-spin" /> Getting next User ID...
-                                  </span>
-                                ) : (
-                                  nextUserId || "Given when the account is created"
-                                )}
+                            <fieldset className="space-y-2">
+                              <legend className="text-sm font-medium">Patient will use</legend>
+                              <div className="flex flex-wrap gap-x-6 gap-y-2">
+                                <Choice name="platform" checked={platform === "mobile"} onSelect={() => setPlatform("mobile")}>Mobile app</Choice>
+                                <Choice name="platform" checked={platform === "web"} onSelect={() => setPlatform("web")}>Website</Choice>
                               </div>
-                              <p className="text-xs text-slate-500">Given automatically: the next number after the latest patient.</p>
+                            </fieldset>
+
+                            <div className="space-y-1.5">
+                              <Label htmlFor="new-user-id">User ID</Label>
+                              <Input id="new-user-id" value={nextUserId(patients, platform)} readOnly className="bg-slate-50" />
                             </div>
 
-                            <div className="space-y-2">
-                              <Label>Password</Label>
-                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                <button type="button" onClick={() => setPasswordMode("default")} className={cn("rounded-lg border px-3 py-2 text-left text-sm", choiceClass(passwordMode === "default"))}>
-                                  <span className="block font-semibold">Use default password</span>
-                                  <span className="block text-xs opacity-80">The same password that Reset Password uses.</span>
-                                </button>
-                                <button type="button" onClick={() => setPasswordMode("custom")} className={cn("rounded-lg border px-3 py-2 text-left text-sm", choiceClass(passwordMode === "custom"))}>
-                                  <span className="block font-semibold">Set a password</span>
-                                  <span className="block text-xs opacity-80">Type a temporary password.</span>
-                                </button>
+                            <fieldset className="space-y-2">
+                              <legend className="text-sm font-medium">Password</legend>
+                              <div className="flex flex-wrap gap-x-6 gap-y-2">
+                                <Choice name="password-mode" checked={passwordMode === "default"} onSelect={() => setPasswordMode("default")}>Default password</Choice>
+                                <Choice name="password-mode" checked={passwordMode === "custom"} onSelect={() => setPasswordMode("custom")}>Set a password</Choice>
                               </div>
                               {passwordMode === "custom" && (
                                 <PasswordInput
                                   id="new-password"
+                                  aria-label="New password"
                                   value={newPassword}
                                   onChange={(event) => setNewPassword(event.target.value)}
                                   placeholder="At least 8 characters"
                                   autoComplete="new-password"
+                                  maxLength={PASSWORD_MAX}
+                                  className="bg-white"
                                 />
                               )}
-                            </div>
+                            </fieldset>
 
-                            <div className="space-y-2">
-                              <Label>Profile</Label>
-                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                <button type="button" onClick={() => setFillProfile(false)} className={cn("rounded-lg border px-3 py-2 text-left text-sm", choiceClass(!fillProfile))}>
-                                  <span className="block font-semibold">Only create account</span>
-                                  <span className="block text-xs opacity-80">The patient fills in the profile after the first login.</span>
-                                </button>
-                                <button type="button" onClick={() => setFillProfile(true)} className={cn("rounded-lg border px-3 py-2 text-left text-sm", choiceClass(fillProfile))}>
-                                  <span className="block font-semibold">Fill in profile now</span>
-                                  <span className="block text-xs opacity-80">Saved and locked; the patient skips this step.</span>
-                                </button>
+                            <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-800">
+                              <input
+                                type="checkbox"
+                                checked={fillProfile}
+                                onChange={(event) => setFillProfile(event.target.checked)}
+                                className="h-4 w-4 accent-blue-600"
+                              />
+                              Fill in the patient's profile now
+                            </label>
+
+                            {fillProfile && (
+                              <div className="space-y-3 border-t border-slate-200 pt-4">
+                                <ProfileFieldsGrid values={profileValues} errors={profileErrors} onChange={setProfileField} idPrefix="new-profile" />
+                                <p className="text-xs text-slate-500">The patient fills in anything left empty.</p>
                               </div>
-                              {fillProfile && (
-                                <div className="rounded-lg border border-slate-200 p-3">
-                                  <ProfileFieldsGrid values={profileValues} errors={profileErrors} onChange={setProfileField} idPrefix="new-profile" />
-                                  <p className="mt-3 text-xs text-slate-500">Age and BMI are worked out automatically.</p>
-                                </div>
-                              )}
-                            </div>
+                            )}
                           </div>
 
                           <DialogFooter>
@@ -366,7 +359,7 @@ export default function PatientList() {
                             >
                               Cancel
                             </Button>
-                            <Button onClick={createPatient} disabled={creating || loadingNextUserId} className="bg-blue-600 text-white hover:bg-blue-700">
+                            <Button onClick={createPatient} disabled={creating} className="bg-blue-600 text-white hover:bg-blue-700">
                               {creating ? "Creating..." : "Create Account"}
                             </Button>
                           </DialogFooter>
@@ -399,7 +392,7 @@ export default function PatientList() {
                           <SortableHead label="Profile" column="profile" sort={sort} onSort={setSort} className="min-w-[150px]" />
                           <SortableHead label="Joined" column="joined" sort={sort} onSort={setSort} className="min-w-[160px]" />
                           <SortableHead label="Last sync" column="sync" sort={sort} onSort={setSort} className="min-w-[170px]" />
-                          <TableHead className="min-w-[260px] text-right text-slate-700">Actions</TableHead>
+                          <TableHead className="min-w-[260px] text-center text-slate-700">Actions</TableHead>
                         </TableRow>
                       </TableHeader>
 
@@ -441,28 +434,26 @@ export default function PatientList() {
                                   </div>
                                 </TableCell>
 
-                                <TableCell className="font-mono text-sm text-slate-700">
+                                <TableCell className="text-center font-mono text-sm text-slate-700">
                                   {patient.assigned_user_id || "-"}
                                 </TableCell>
 
-                                <TableCell>
+                                <TableCell className="text-center">
                                   <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${patient.profile_completed ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
                                     {patient.profile_completed ? "Completed" : "Pending"}
                                   </span>
                                 </TableCell>
 
-                                <TableCell className="text-slate-700">
-                                  {patient.created_at
-                                    ? new Date(patient.created_at).toLocaleDateString()
-                                    : "N/A"}
+                                <TableCell className="text-center text-slate-700">
+                                  {englishDate(patient.created_at, "N/A")}
                                 </TableCell>
 
-                                <TableCell>
+                                <TableCell className="text-center">
                                   <LastSyncCell value={patient.last_sync_at} />
                                 </TableCell>
 
-                                <TableCell className="text-right">
-                                  <div className="flex justify-end gap-2">
+                                <TableCell className="text-center">
+                                  <div className="flex justify-center gap-2">
                                   <Button
                                     variant="outline"
                                     size="sm"
@@ -474,7 +465,7 @@ export default function PatientList() {
                                   <Button variant="outline" size="icon" onClick={() => toggleDeleteLock(patient.patient_id)} aria-label={unlockedPatients.has(patient.patient_id) ? "Lock deletion" : "Unlock deletion"}>
                                     {unlockedPatients.has(patient.patient_id) ? <LockOpen className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
                                   </Button>
-                                  <Button variant="destructive" size="sm" disabled={!unlockedPatients.has(patient.patient_id) || deletingPatientId === patient.patient_id} onClick={() => permanentlyDeletePatient(patient)}>
+                                  <Button variant="destructive" size="sm" disabled={!unlockedPatients.has(patient.patient_id) || deletingPatientId === patient.patient_id} onClick={() => setPatientToDelete(patient)}>
                                     {deletingPatientId === patient.patient_id ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Trash2 className="mr-1 h-4 w-4" />}Delete
                                   </Button>
                                   </div>
@@ -491,6 +482,16 @@ export default function PatientList() {
             )}
           </div>
         </main>
+
+        <AdminConfirmDialog
+          open={Boolean(patientToDelete)}
+          title={`Delete ${patientToDelete?.assigned_user_id || "this patient"} permanently?`}
+          description="This deletes the account and all its records. It cannot be undone. Type DELETE to continue."
+          actionLabel="Delete"
+          typeToConfirm="DELETE"
+          onConfirm={() => patientToDelete && permanentlyDeletePatient(patientToDelete)}
+          onClose={() => setPatientToDelete(null)}
+        />
 
         <AdminSidebar
           open={sidebarOpen}
@@ -518,14 +519,14 @@ function SortableHead({
   const Icon = !active ? ArrowUpDown : sort.direction === "asc" ? ArrowUp : ArrowDown;
   return (
     <TableHead
-      className={cn("text-slate-700", className)}
+      className={cn("text-center text-slate-700", className)}
       aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
     >
       <button
         type="button"
         onClick={() => onSort({ column, direction: active && sort.direction === "asc" ? "desc" : "asc" })}
         className={cn(
-          "-ml-2 inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium hover:bg-slate-100",
+          "inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium hover:bg-slate-100",
           active ? "text-slate-900" : "text-slate-700"
         )}
       >

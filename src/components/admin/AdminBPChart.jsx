@@ -73,33 +73,12 @@ function useChartSize(defaultWidth = 520) {
   return { ref, width };
 }
 
-export default function AdminBPChart({ summary = [], compact = false }) {
+export default function AdminBPChart({ item, patientName = "", compact = false }) {
   const chartHeight = compact ? 240 : 280;
   const { ref, width } = useChartSize(compact ? 320 : 520);
 
-  const firstPatientWithBP = summary.find((item) => {
-    const bpList = item?.vitalsData?.vitals?.bp || [];
-
-    return bpList.some((row) => {
-      const systolic = toNumber(row?.systolic ?? row?.sys ?? row?.bp_systolic);
-      const diastolic = toNumber(
-        row?.diastolic ?? row?.dia ?? row?.bp_diastolic
-      );
-      const pulse = toNumber(row?.pulse ?? row?.bp_pulse);
-
-      return systolic !== null || diastolic !== null || pulse !== null;
-    });
-  });
-
-  const patient = firstPatientWithBP?.patientInfo?.patient || {};
-
-  const patientName =
-    `${patient.first_name || ""} ${patient.last_name || ""}`.trim() ||
-    firstPatientWithBP?.patientId ||
-    "No patient";
-
   const data =
-    firstPatientWithBP?.vitalsData?.vitals?.bp
+    item?.vitalsData?.vitals?.bp
       ?.map((row) => ({
         sourceTime: getBpTime(row),
         time: shortDate(getBpTime(row)),

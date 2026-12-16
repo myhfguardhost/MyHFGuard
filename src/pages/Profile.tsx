@@ -15,31 +15,14 @@ import { useTranslation } from "react-i18next"
 import { ms as msLocale } from "date-fns/locale"
 import { Calendar } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { ageFrom, malaysiaTodayIso } from "@/components/admin/PatientProfileEditor"
-import { birthDateIfCertain, checkIc, type IcProblem } from "@/lib/malaysianIc"
+import { ageFrom, malaysiaTodayIso, NICKNAME_MAX } from "@/components/admin/PatientProfileEditor"
+import { IC_LAST_DIGITS, icLastDigits } from "@/lib/icLastDigits"
 
 
 import { supabase } from "@/lib/supabase"
 import { getUserCoins } from "@/lib/coinService"
 
-// After the profile is locked, show only the last 4 digits of the IC, e.g. ******-**-5678.
-function maskIc(ic: string): string {
-  const text = (ic || "").trim()
-  const digits = text.replace(/[\s-]/g, "")
-  if (/^\d{12}$/.test(digits)) return "******-**-" + digits.slice(-4)
-  return "*".repeat(Math.max(text.length - 4, 0)) + text.slice(-4)
-}
-
-
 type FieldKey = "fullName" | "dateOfBirth" | "ic" | "systolicBP" | "diastolicBP" | "heartRate" | "dryWeight" | "height"
-
-const IC_MESSAGE: Record<IcProblem, string> = {
-  EMPTY: "profile.err.icEmpty",
-  LENGTH: "profile.err.icLength",
-  BIRTH_DATE: "profile.err.icBirthDate",
-  PLACE_CODE: "profile.err.icPlaceCode",
-  DOES_NOT_MATCH_BIRTH_DATE: "profile.err.icMismatch",
-}
 
 /** Same checks as the mobile app. Returns the first field to fix and the text key of its message. */
 function findProblem(form: ProfileForm): [FieldKey, string] | null {
@@ -49,11 +32,10 @@ function findProblem(form: ProfileForm): [FieldKey, string] | null {
   const hr = /^\d+$/.test(form.heartRate) ? Number(form.heartRate) : NaN
   const weight = form.dryWeight.trim() ? Number(form.dryWeight) : NaN
   const height = form.height.trim() ? Number(form.height) : NaN
-  if (form.fullName.trim().length < 2) return ["fullName", "profile.err.name"]
+  if (form.fullName.trim().length < 2 || form.fullName.trim().length > NICKNAME_MAX) return ["fullName", "profile.err.name"]
   if (!form.dateOfBirth) return ["dateOfBirth", "profile.err.dobEmpty"]
   if (age === null || age < 1 || age > 120) return ["dateOfBirth", "profile.err.dobRange"]
-  const ic = checkIc(form.ic, form.dateOfBirth, malaysiaTodayIso())
-  if ("problem" in ic) return ["ic", IC_MESSAGE[ic.problem]]
+  if (!IC_LAST_DIGITS.test(form.ic)) return ["ic", "profile.err.icLastDigits"]
   if (!(sys >= 60 && sys <= 250)) return ["systolicBP", "profile.err.sys"]
   if (!(dia >= 30 && dia <= 150)) return ["diastolicBP", "profile.err.dia"]
   if (sys <= dia) return ["diastolicBP", "profile.err.sysAboveDia"]
@@ -216,7 +198,7 @@ const Profile = () => {
           fullName: data.full_name || "",
           dateOfBirth: (data.date_of_birth || "").slice(0, 10),
           savedAge: data.age?.toString() || "",
-          ic: data.ic || "",
+          ic: icLastDigits(data.ic),
           systolicBP: data.systolic_bp?.toString() || "",
           diastolicBP: data.diastolic_bp?.toString() || "",
           heartRate: data.heart_rate?.toString() || "",
@@ -280,24 +262,17 @@ const Profile = () => {
     // Same typing limits as the app: whole numbers for BP and pulse, decimals for weight and height.
     if (name === "systolicBP" || name === "diastolicBP" || name === "heartRate") value = value.replace(/\D/g, "").slice(0, 3)
     if (name === "dryWeight" || name === "height") value = value.replace(/[^\d.]/g, "").slice(0, 6)
-    if (name === "ic") value = value.slice(0, 30)
+    if (name === "ic") value = value.replace(/\D/g, "").slice(0, 4)
+    if (name === "fullName") value = value.slice(0, NICKNAME_MAX)
 
-    setForm((prev) => {
-      const next = { ...prev, [name]: value }
-      // Fill in the date of birth from a valid MyKad when it is still empty and the year is certain.
-      if (name === "ic" && !prev.dateOfBirth) {
-        const fromIc = birthDateIfCertain(checkIc(value, null, malaysiaTodayIso()))
-        if (fromIc) next.dateOfBirth = fromIc
-      }
-      return next
-    })
-    setFieldProblem((prev) => (prev && (prev[0] === name || (name === "ic" && prev[0] === "dateOfBirth")) ? null : prev))
+    setForm((prev) => ({ ...prev, [name]: value }))
+    setFieldProblem((prev) => (prev && prev[0] === name ? null : prev))
   }
 
   const chooseBirthDate = (date: Date | undefined) => {
     if (!date) return
     setForm((prev) => ({ ...prev, dateOfBirth: dateToIso(date) }))
-    setFieldProblem((prev) => (prev && (prev[0] === "dateOfBirth" || prev[1] === "profile.err.icMismatch") ? null : prev))
+    setFieldProblem((prev) => (prev && prev[0] === "dateOfBirth" ? null : prev))
     setCalendarOpen(false)
   }
 
@@ -354,14 +329,13 @@ const Profile = () => {
         return
       }
 
-      const icCheck = checkIc(form.ic, form.dateOfBirth, malaysiaTodayIso())
       const profileData = {
         user_id: user.id,
         full_name: form.fullName.trim(),
         date_of_birth: form.dateOfBirth,
         // Stored for older pages that still read "age".
         age: ageFrom(form.dateOfBirth),
-        ic: icCheck.ok ? icCheck.formatted : form.ic.trim(),
+        ic: form.ic,
         systolic_bp: form.systolicBP ? Number(form.systolicBP) : null,
         diastolic_bp: form.diastolicBP ? Number(form.diastolicBP) : null,
         heart_rate: form.heartRate ? Number(form.heartRate) : null,
@@ -585,10 +559,12 @@ const Profile = () => {
                   type="text"
                   id="profile-ic"
                   name="ic"
-                  value={isLocked ? maskIc(form.ic) : form.ic}
+                  value={form.ic}
                   onChange={handleChange}
                   disabled={isLocked}
-                  placeholder="850312-14-5678"
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="5678"
                   aria-invalid={Boolean(errorFor("ic"))}
                   className={inputClass("ic")}
                 />

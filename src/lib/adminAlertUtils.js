@@ -1,3 +1,4 @@
+import { englishDate, englishDateTime } from "./adminDate.js"
 export function formatNumber(value, fallback = "-") {
   if (value === null || value === undefined || value === "") return fallback
   const n = Number(value)
@@ -8,14 +9,14 @@ export function formatDate(value) {
   if (!value) return "-"
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return String(value)
-  return d.toLocaleString()
+  return englishDateTime(d)
 }
 
 export function formatShortDate(value) {
   if (!value) return "-"
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return String(value)
-  return d.toLocaleDateString()
+  return englishDate(d)
 }
 
 export function getStatusBadgeClass(status) {
@@ -244,9 +245,13 @@ export function buildAlerts({
       value: Number(w.value),
     })) || []
 
+  const sortedWeights = [...weightSeries].sort(
+    (a, b) => new Date(a.time).getTime() - new Date(b.time).getTime()
+  )
+
   const latestWeight =
     weightSeries.length > 0
-      ? weightSeries[weightSeries.length - 1]?.value
+      ? sortedWeights[sortedWeights.length - 1].value
       : null
 
   /* =========================
@@ -279,22 +284,21 @@ export function buildAlerts({
 
   if (
     bpSystolic !== null &&
-    bpDiastolic !== null &&
-    bpPulse !== null
+    bpDiastolic !== null
   ) {
     if (
       bpSystolic >= 180 ||
       bpSystolic < 80 ||
       bpDiastolic >= 120 ||
       bpDiastolic < 50 ||
-      bpPulse < 50 ||
-      bpPulse > 150
+      (bpPulse !== null && (bpPulse < 50 || bpPulse > 150))
     ) {
       alerts.push({
         id: "bp-critical",
+        short: `BP ${bpSystolic}/${bpDiastolic}${bpPulse !== null && (bpPulse < 50 || bpPulse > 150) ? `, pulse ${bpPulse}` : ""}`,
         level: "critical",
         title: "Critical BP / Pulse",
-        message: `BP ${bpSystolic}/${bpDiastolic} mmHg, Pulse ${bpPulse} bpm`,
+        message: `BP ${bpSystolic}/${bpDiastolic} mmHg${bpPulse !== null ? `, Pulse ${bpPulse} bpm` : ""}`,
       })
     } else if (
       (bpSystolic >= 140 && bpSystolic <= 179) ||
@@ -302,6 +306,7 @@ export function buildAlerts({
     ) {
       alerts.push({
         id: "bp-warning-high",
+        short: `BP ${bpSystolic}/${bpDiastolic}`,
         level: "warning",
         title: "High Blood Pressure",
         message: `BP ${bpSystolic}/${bpDiastolic} mmHg`,
@@ -317,6 +322,7 @@ export function buildAlerts({
     if (hr < 50 || hr > 150) {
       alerts.push({
         id: "hr-critical",
+        short: `Heart rate ${hr}`,
         level: "critical",
         title: "Critical Heart Rate",
         message: `Heart rate ${hr} bpm`,
@@ -324,6 +330,7 @@ export function buildAlerts({
     } else if (hr < 60 || hr > 100) {
       alerts.push({
         id: "hr-warning",
+        short: `Heart rate ${hr}`,
         level: "warning",
         title: "Heart Rate Out of Range",
         message: `Heart rate ${hr} bpm`,
@@ -339,6 +346,7 @@ export function buildAlerts({
     if (latestSpo2 < 90) {
       alerts.push({
         id: "spo2-critical",
+        short: `SpO₂ ${latestSpo2}%`,
         level: "critical",
         title: "Low SpO₂",
         message: `SpO₂ ${latestSpo2}%`,
@@ -346,6 +354,7 @@ export function buildAlerts({
     } else if (latestSpo2 < 95) {
       alerts.push({
         id: "spo2-warning",
+        short: `SpO₂ ${latestSpo2}%`,
         level: "warning",
         title: "Borderline SpO₂",
         message: `SpO₂ ${latestSpo2}%`,
@@ -357,64 +366,47 @@ export function buildAlerts({
      Weight trend
   ========================= */
 
-  if (weightSeries.length >= 2) {
-    const sorted = [...weightSeries].sort(
-      (a, b) =>
-        new Date(a.time).getTime() -
-        new Date(b.time).getTime()
-    )
+  const kgDifference = (a, b) => Math.round((a - b) * 100) / 100
 
-    const latest = sorted[sorted.length - 1]?.value
-    const previous = sorted[sorted.length - 2]?.value
+  if (sortedWeights.length >= 2) {
+    const latest = sortedWeights[sortedWeights.length - 1].value
+    const sincePrevious = kgDifference(latest, sortedWeights[sortedWeights.length - 2].value)
+    const overWeek = kgDifference(latest, sortedWeights[0].value)
 
-    if (latest != null && previous != null) {
-      const diff1 = latest - previous
-
-      if (diff1 >= 1.5) {
-        alerts.push({
-          id: "weight-warning-1",
-          level: "warning",
-          title: "Rapid Weight Gain",
-          message: `Weight increased ${diff1.toFixed(
-            1
-          )} kg since previous reading`,
-        })
-      }
-    }
-
-    if (sorted.length >= 3) {
-      const diff2 =
-        latest - sorted[sorted.length - 3]?.value
-
-      if (!Number.isNaN(diff2) && diff2 >= 3) {
+    if (sortedWeights.length >= 3) {
+      const overThree = kgDifference(latest, sortedWeights[sortedWeights.length - 3].value)
+      if (overThree >= 3) {
         alerts.push({
           id: "weight-critical-2",
+          short: `Weight +${overThree.toFixed(1)} kg`,
           level: "critical",
           title: "Significant Weight Gain",
-          message: `Weight increased ${diff2.toFixed(
-            1
-          )} kg over recent readings`,
+          message: `Weight increased ${overThree.toFixed(1)} kg over recent readings`,
         })
       }
     }
 
-    if (sorted.length >= 6) {
-      const diff5 =
-        latest -
-        sorted[Math.max(0, sorted.length - 6)]?.value
+    if (sincePrevious >= 1.5) {
+      alerts.push({
+        id: "weight-warning-1",
+        short: `Weight +${sincePrevious.toFixed(1)} kg`,
+        level: "warning",
+        title: "Rapid Weight Gain",
+        message: `Weight increased ${sincePrevious.toFixed(1)} kg since previous reading`,
+      })
+    }
 
-      if (!Number.isNaN(diff5) && diff5 >= 2) {
-        alerts.push({
-          id: "weight-warning-5",
-          level: "warning",
-          title: "Weight Gain Trend",
-          message: `Weight increased ${diff5.toFixed(
-            1
-          )} kg over several days`,
-        })
-      }
+    if (overWeek >= 2) {
+      alerts.push({
+        id: "weight-warning-week",
+        short: `Weight +${overWeek.toFixed(1)} kg in 7 days`,
+        level: "warning",
+        title: "Weekly Weight Gain",
+        message: `Weight increased ${overWeek.toFixed(1)} kg in the latest 7 days`,
+      })
     }
   }
+
 
   /* =========================
      Baseline comparison
@@ -435,11 +427,12 @@ export function buildAlerts({
     latestWeight !== null
   ) {
     const weightDiff =
-      latestWeight - baselineWeight
+      kgDifference(latestWeight, baselineWeight)
 
     if (weightDiff >= 5) {
       alerts.push({
         id: "baseline-weight-critical",
+        short: `Weight ${weightDiff.toFixed(1)} kg above baseline`,
         level: "critical",
         title: "Weight Far Above Baseline",
         message: `Weight is ${weightDiff.toFixed(
@@ -449,6 +442,7 @@ export function buildAlerts({
     } else if (weightDiff >= 3) {
       alerts.push({
         id: "baseline-weight-warning",
+        short: `Weight ${weightDiff.toFixed(1)} kg above baseline`,
         level: "warning",
         title: "Weight Above Baseline",
         message: `Weight is ${weightDiff.toFixed(
@@ -468,6 +462,7 @@ export function buildAlerts({
     if (sysDiff >= 40) {
       alerts.push({
         id: "baseline-bp-warning",
+        short: `Systolic BP ${sysDiff} above baseline`,
         level: "warning",
         title: "Systolic BP Above Baseline",
         message: `Systolic BP is ${sysDiff} mmHg above baseline`,
@@ -512,6 +507,7 @@ export function buildAlerts({
   ) {
     alerts.push({
       id: "symptom-red-alert",
+      short: todayRedSymptoms >= 3 ? `${todayRedSymptoms} severe symptoms` : "Severe symptoms for 3 days",
       level: "critical",
       title: "Critical Symptom Alert",
       message: todayRedSymptoms >= 3
@@ -524,6 +520,7 @@ export function buildAlerts({
   ) {
     alerts.push({
       id: "symptom-warning-alert",
+      short: todayOrangeSymptoms >= 3 ? `${todayOrangeSymptoms} moderate symptoms` : "Moderate symptoms for 3 days",
       level: "warning",
       title: "Symptom Warning",
       message: todayOrangeSymptoms >= 3
@@ -543,6 +540,7 @@ export function buildAlerts({
   if (stepCheck === "low") {
     alerts.push({
       id: "steps-warning",
+      short: `${stepsToday} steps today`,
       level: "warning",
       title: "Low Daily Steps",
       message: `Only ${stepsToday} steps recorded today`,
@@ -575,6 +573,7 @@ export function buildAlerts({
     if (missingVitalDays >= 2) {
       alerts.push({
         id: "missing-vitals",
+        short: `Vitals ${missingVitalDays} days`,
         level: "warning",
         title: "Incomplete Vital Logs",
         message: `${missingVitalDays} days without vital log in the latest 7 days`,
@@ -584,15 +583,30 @@ export function buildAlerts({
     if (missingWeightDays >= 2) {
       alerts.push({
         id: "missing-weight",
+        short: `Weight ${missingWeightDays} days`,
         level: "warning",
         title: "Incomplete Weight Logs",
         message: `${missingWeightDays} days without weight log in the latest 7 days`,
       })
     }
 
+    const missingWaterDietDays =
+      days.filter((d) => d.has_water_diet === false).length
+
+    if (missingWaterDietDays >= 2) {
+      alerts.push({
+        id: "missing-water-diet",
+        short: `Water & diet ${missingWaterDietDays} days`,
+        level: "warning",
+        title: "Incomplete Water & Diet Logs",
+        message: `${missingWaterDietDays} days without water & diet log in the latest 7 days`,
+      })
+    }
+
     if (missingSymptomDays >= 2) {
       alerts.push({
         id: "missing-symptoms",
+        short: `Symptoms ${missingSymptomDays} days`,
         level: "warning",
         title: "Incomplete Symptom Logs",
         message: `${missingSymptomDays} days without symptom log in the latest 7 days`,

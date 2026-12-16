@@ -42,6 +42,10 @@ export default function AdminLogin() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!/^\S+@\S+\.\S+$/.test(formData.email.trim()) || !formData.password) {
+      setError("Enter a valid email address and your password.");
+      return;
+    }
     setError("");
     setIsSubmitting(true);
 
@@ -145,7 +149,7 @@ export default function AdminLogin() {
             </CardHeader>
 
             <CardContent className="space-y-5 pt-2">
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <form noValidate onSubmit={handleSubmit} className="space-y-5">
                 <div className="space-y-2">
                   <Label
                     htmlFor="email"

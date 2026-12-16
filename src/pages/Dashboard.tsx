@@ -83,8 +83,14 @@ const Dashboard = () => {
     let active = true
     const load = () => getPatientNotifications(patientId).then((result) => active && setNotifications(result.notifications || [])).catch(() => {})
     load()
-    const timer = setInterval(load, 60000)
-    return () => { active = false; clearInterval(timer) }
+    const check = () => { if (!document.hidden) load() }
+    const timer = setInterval(check, 15000)
+    document.addEventListener("visibilitychange", check)
+    return () => {
+      active = false
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", check)
+    }
   }, [patientId])
 
   async function markNotificationRead(notificationId: string) {

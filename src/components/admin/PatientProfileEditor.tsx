@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { AdminProfileUpdate, updateAdminPatientProfile } from "@/lib/api";
-import { checkIc, type IcProblem } from "@/lib/malaysianIc";
+import AdminDatePicker from "@/components/admin/AdminDatePicker";
+import { clearAdminCache } from "@/lib/adminOverview";
+import { IC_LAST_DIGITS, icLastDigits } from "@/lib/icLastDigits";
 
 export type FieldKey =
   | "fullName"
@@ -38,6 +40,8 @@ export const EMPTY_PROFILE_VALUES: FormValues = {
   height: "",
 };
 
+export const NICKNAME_MAX = 30;
+
 const NUMBER_RULES: Partial<Record<FieldKey, { label: string; min: number; max: number; integer: boolean }>> = {
   systolicBp: { label: "Systolic BP", min: 60, max: 250, integer: true },
   diastolicBp: { label: "Diastolic BP", min: 30, max: 150, integer: true },
@@ -55,7 +59,7 @@ function valuesFromProfile(profile: Record<string, any> | null | undefined): For
   return {
     fullName: text(p.full_name),
     dateOfBirth: text(p.date_of_birth).slice(0, 10),
-    ic: text(p.ic),
+    ic: icLastDigits(text(p.ic)),
     systolicBp: text(p.systolic_bp),
     diastolicBp: text(p.diastolic_bp),
     heartRate: text(p.heart_rate),
@@ -79,10 +83,10 @@ export function ageFrom(birthIso: string) {
 
 export function checkField(key: FieldKey, raw: string): string | null {
   const value = raw.trim();
-  if (key === "fullName") return value.length < 2 || value.length > 100 ? "Nickname must be 2 to 100 characters." : null;
-  if (key === "ic") return value.length < 5 || value.length > 30 ? "IC must be 5 to 30 characters." : null;
+  if (!value) return null;
+  if (key === "fullName") return value.length < 2 || value.length > NICKNAME_MAX ? `Nickname must be 2 to ${NICKNAME_MAX} characters.` : null;
+  if (key === "ic") return IC_LAST_DIGITS.test(value) ? null : "Enter the last 4 digits of the IC.";
   if (key === "dateOfBirth") {
-    if (!value) return "Choose the date of birth.";
     if (value > malaysiaTodayIso()) return "Date of birth cannot be in the future.";
     const age = ageFrom(value);
     return age === null || age < 1 || age > 120 ? "Age must be between 1 and 120." : null;
@@ -90,62 +94,37 @@ export function checkField(key: FieldKey, raw: string): string | null {
   const rule = NUMBER_RULES[key];
   if (!rule) return null;
   const n = Number(value);
-  if (!value || !Number.isFinite(n) || n < rule.min || n > rule.max || (rule.integer && !Number.isInteger(n))) {
+  if (!Number.isFinite(n) || n < rule.min || n > rule.max || (rule.integer && !Number.isInteger(n))) {
     return `${rule.label} must be ${rule.integer ? "a whole number " : ""}between ${rule.min} and ${rule.max}.`;
   }
   return null;
 }
 
-const IC_MESSAGES: Record<IcProblem, string> = {
-  EMPTY: "Enter the IC number.",
-  LENGTH: "A MyKad number has 12 digits, e.g. 850312-14-5678.",
-  BIRTH_DATE: "The first 6 digits of the IC must be the birth date (YYMMDD).",
-  PLACE_CODE: "Digits 7 and 8 of the IC (place of birth) are not valid.",
-  DOES_NOT_MATCH_BIRTH_DATE: "The IC number does not match the date of birth.",
-};
-
-/**
- * Checks the given fields, plus the checks that need two fields (same as the
- * mobile app): the IC must be a valid MyKad that matches the date of birth, and
- * systolic must be higher than diastolic. An old IC that is not a MyKad only
- * blocks the save when the admin changes the IC itself.
- */
 export function checkProfile(values: FormValues, keys: FieldKey[]): Partial<Record<FieldKey, string>> {
   const problems: Partial<Record<FieldKey, string>> = {};
   for (const key of keys) {
     const problem = checkField(key, values[key]);
     if (problem) problems[key] = problem;
   }
-  const today = malaysiaTodayIso();
-  const icIsMyKad = checkIc(values.ic, null, today).ok;
-  if (!problems.ic && !problems.dateOfBirth && (keys.includes("ic") || (keys.includes("dateOfBirth") && icIsMyKad))) {
-    const result = checkIc(values.ic, values.dateOfBirth.trim() || null, today);
-    if ("problem" in result) problems.ic = IC_MESSAGES[result.problem];
-  }
-  if ((keys.includes("systolicBp") || keys.includes("diastolicBp")) && !problems.systolicBp && !problems.diastolicBp) {
+  const bothBp = values.systolicBp.trim() && values.diastolicBp.trim();
+  if (bothBp && (keys.includes("systolicBp") || keys.includes("diastolicBp")) && !problems.systolicBp && !problems.diastolicBp) {
     if (Number(values.systolicBp) <= Number(values.diastolicBp)) problems.diastolicBp = "Systolic BP must be higher than diastolic BP.";
   }
   return problems;
 }
 
-/** Turns the server's duplicate-IC error into a clear message. */
 export function friendlyProfileError(message: string): string {
   return /profiles_ic_unique/.test(message)
-    ? "This IC number is already registered to another patient."
+    ? "Another patient has the same last 4 digits. Run database_fixes/IC_LAST_4_DIGITS.sql in Supabase to allow this."
     : message;
 }
 
-/** Values as the server expects them (numbers for the number fields). */
 export function toProfileUpdate(values: FormValues, keys: FieldKey[]): AdminProfileUpdate {
   const changes: AdminProfileUpdate = {};
   for (const key of keys) {
     const value = values[key].trim();
-    if (key === "ic") {
-      // Saved as YYMMDD-PB-####, like the app.
-      const result = checkIc(value, null, malaysiaTodayIso());
-      changes.ic = result.ok ? result.formatted : value;
-    } else if (key === "fullName" || key === "dateOfBirth") changes[key] = value;
-    else changes[key] = Number(value);
+    if (key === "fullName" || key === "dateOfBirth" || key === "ic") changes[key] = value || null;
+    else changes[key] = value ? Number(value) : null;
   }
   return changes;
 }
@@ -177,19 +156,47 @@ export function ProfileFieldsGrid({
     </div>
   );
 
+  const numberField = (key: FieldKey, label: string) => {
+    const rule = NUMBER_RULES[key]!;
+    return field(key, label, {
+      inputMode: rule.integer ? "numeric" : "decimal",
+      maxLength: rule.integer ? 3 : 5,
+      placeholder: `${rule.min} - ${rule.max}`,
+      onChange: (event: ChangeEvent<HTMLInputElement>) =>
+        onChange(key, event.target.value.replace(rule.integer ? /\D/g : /[^\d.]/g, "")),
+    });
+  };
+
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-      <div className="sm:col-span-2">{field("fullName", "Nickname", { maxLength: 100 })}</div>
+      <div className="sm:col-span-2">{field("fullName", "Nickname", { maxLength: NICKNAME_MAX })}</div>
       <div>
-        {field("dateOfBirth", "Date of birth", { type: "date", max: malaysiaTodayIso() })}
+        <div className="space-y-1.5">
+          <Label htmlFor={`${idPrefix}-dateOfBirth`}>Date of birth</Label>
+          <AdminDatePicker
+            id={`${idPrefix}-dateOfBirth`}
+            value={values.dateOfBirth}
+            onChange={(value) => onChange("dateOfBirth", value)}
+            max={malaysiaTodayIso()}
+            openAt={new Date(new Date().getFullYear() - 60, 0, 1)}
+            clearable
+            invalid={Boolean(errors.dateOfBirth)}
+          />
+          {errors.dateOfBirth && <p className="text-xs text-red-600">{errors.dateOfBirth}</p>}
+        </div>
         {age !== null && !errors.dateOfBirth && <p className="mt-1 text-xs text-slate-500">Age: {age}</p>}
       </div>
-      {field("ic", "IC", { maxLength: 30, placeholder: "850312-14-5678" })}
-      {field("systolicBp", "Systolic BP (mmHg)", { type: "number", inputMode: "numeric", min: 60, max: 250 })}
-      {field("diastolicBp", "Diastolic BP (mmHg)", { type: "number", inputMode: "numeric", min: 30, max: 150 })}
-      {field("heartRate", "Heart rate (bpm)", { type: "number", inputMode: "numeric", min: 30, max: 220 })}
-      {field("dryWeight", "Dry weight (kg)", { type: "number", inputMode: "decimal", step: "0.1", min: 20, max: 300 })}
-      {field("height", "Height (cm)", { type: "number", inputMode: "decimal", step: "0.1", min: 100, max: 250 })}
+      {field("ic", "IC (last 4 digits)", {
+        inputMode: "numeric",
+        maxLength: 4,
+        placeholder: "5678",
+        onChange: (event: ChangeEvent<HTMLInputElement>) => onChange("ic", event.target.value.replace(/\D/g, "")),
+      })}
+      {numberField("systolicBp", "Systolic BP (mmHg)")}
+      {numberField("diastolicBp", "Diastolic BP (mmHg)")}
+      {numberField("heartRate", "Heart rate (bpm)")}
+      {numberField("dryWeight", "Dry weight (kg)")}
+      {numberField("height", "Height (cm)")}
     </div>
   );
 }
@@ -221,11 +228,9 @@ export default function PatientProfileEditor({
   );
   const setField = (key: FieldKey, value: string) => {
     setValues((current) => ({ ...current, [key]: value }));
-    // Changing the date of birth can fix an IC mismatch, and the BP fields depend on each other.
     setErrors((current) => ({
       ...current,
       [key]: undefined,
-      ...(key === "dateOfBirth" ? { ic: undefined } : {}),
       ...(key === "systolicBp" ? { diastolicBp: undefined } : {}),
     }));
   };
@@ -250,6 +255,7 @@ export default function PatientProfileEditor({
     try {
       setSaving(true);
       const result = await updateAdminPatientProfile(patientId, changes);
+      clearAdminCache();
       onUpdated?.(result.profile);
       toast.success("Patient profile updated.");
       setOpen(false);
@@ -280,7 +286,7 @@ export default function PatientProfileEditor({
           <DialogHeader>
             <DialogTitle>Edit Patient Profile</DialogTitle>
             <DialogDescription>
-              The patient cannot change these after submitting. Only admin can correct them here.
+              Leave a field empty if it is not known.
             </DialogDescription>
           </DialogHeader>
 

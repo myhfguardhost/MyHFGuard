@@ -1,66 +1,58 @@
-export default function AdminSummaryPanels({ dashboardData }) {
-  const stable = Number(dashboardData.stable || 0);
-  const warning = Number(dashboardData.warning || 0);
-  const critical = Number(dashboardData.critical || 0);
-  const total = stable + warning + critical || Number(dashboardData.totalPatients || 0);
+import { Globe, Smartphone } from "lucide-react"
+import { isUnstable } from "@/lib/adminPatientAlerts"
 
-  const stableDeg = total > 0 ? (stable / total) * 360 : 0;
-  const warningDeg = total > 0 ? (warning / total) * 360 : 0;
-  const criticalDeg = total > 0 ? (critical / total) * 360 : 0;
+export default function AdminSummaryPanels({ summary = [] }) {
+  const count = { red: 0, yellow: 0, reminder: 0, stable: 0 }
+  summary.forEach(({ alerts }) => {
+    const unstable = alerts.filter(isUnstable)
+    if (unstable.some((alert) => alert.level === "critical")) count.red += 1
+    else if (unstable.length) count.yellow += 1
+    else if (alerts.some((alert) => alert.level === "warning")) count.reminder += 1
+    else count.stable += 1
+  })
 
-  const stableEnd = stableDeg;
-  const warningEnd = stableDeg + warningDeg;
-  const criticalEnd = stableDeg + warningDeg + criticalDeg;
+  const web = summary.filter(({ patientInfo }) => /^MYHFG/i.test(patientInfo?.patient?.assigned_user_id || "")).length
 
-  const donutStyle = {
-    background:
-      total > 0
-        ? `conic-gradient(
-            #22c55e 0deg ${stableEnd}deg,
-            #f59e0b ${stableEnd}deg ${warningEnd}deg,
-            #ef4444 ${warningEnd}deg ${criticalEnd}deg
-          )`
-        : "#e5e7eb",
-  };
+  const groups = [
+    { label: "Red alert", value: count.red, color: "text-red-600" },
+    { label: "Yellow alert", value: count.yellow, color: "text-amber-600" },
+    { label: "Reminder only", value: count.reminder, color: "text-cyan-700" },
+    { label: "Stable", value: count.stable, color: "text-emerald-600" },
+  ]
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      <section className="lg:col-span-12 rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
-        <h2 className="font-semibold text-slate-900 mb-4">Overall Status</h2>
+    <section className="mb-5 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-slate-200 bg-slate-200 shadow-sm lg:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
+      <Cell label="All patients" value={summary.length} color="text-slate-900" className="col-span-2 lg:col-span-1">
+        <dl className="space-y-1.5 border-l border-slate-200 pl-5 text-sm">
+          <Source icon={Smartphone} label="Mobile" value={summary.length - web} />
+          <Source icon={Globe} label="Web" value={web} />
+        </dl>
+      </Cell>
+      {groups.map((group) => (
+        <Cell key={group.label} {...group} />
+      ))}
+    </section>
+  )
+}
 
-        <div className="flex flex-col items-center">
-          <div
-            className="relative h-36 w-36 rounded-full p-4"
-            style={donutStyle}
-          >
-            <div className="flex h-full w-full items-center justify-center rounded-full bg-white text-center">
-              <div>
-                <p className="text-3xl font-bold text-slate-900">
-                  {dashboardData.totalPatients}
-                </p>
-                <p className="text-sm text-slate-600">Patients</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-3 gap-3 w-full">
-            <div className="rounded-xl bg-emerald-50 p-3 text-center">
-              <p className="font-bold text-emerald-700 text-lg">{stable}</p>
-              <p className="text-sm text-slate-700">Stable</p>
-            </div>
-
-            <div className="rounded-xl bg-amber-50 p-3 text-center">
-              <p className="font-bold text-amber-700 text-lg">{warning}</p>
-              <p className="text-sm text-slate-700">Warning</p>
-            </div>
-
-            <div className="rounded-xl bg-red-50 p-3 text-center">
-              <p className="font-bold text-red-700 text-lg">{critical}</p>
-              <p className="text-sm text-slate-700">Critical</p>
-            </div>
-          </div>
-        </div>
-      </section>
+function Cell({ label, value, color, className = "", children }) {
+  return (
+    <div className={`flex items-center justify-between gap-4 bg-white px-5 py-3 ${className}`}>
+      <div>
+        <p className="whitespace-nowrap text-sm font-semibold text-slate-800">{label}</p>
+        <p className={`text-3xl font-bold tabular-nums ${color}`}>{value}</p>
+      </div>
+      {children}
     </div>
-  );
+  )
+}
+
+function Source({ icon: Icon, label, value }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Icon className="h-4 w-4 text-slate-500" aria-hidden="true" />
+      <dt className="w-12 text-slate-700">{label}</dt>
+      <dd className="min-w-6 text-right font-semibold tabular-nums text-slate-900">{value}</dd>
+    </div>
+  )
 }

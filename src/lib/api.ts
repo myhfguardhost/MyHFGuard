@@ -306,9 +306,9 @@ export type PatientProfile = {
   first_name?: string | null
   last_name?: string | null
   full_name?: string | null
-  email: string | null
+  email?: string | null
   created_at: string | null
-  last_sign_in_at: string | null
+  last_sign_in_at?: string | null
   date_of_birth?: string | null
   profile_completed?: boolean
   target_steps?: number
@@ -316,7 +316,7 @@ export type PatientProfile = {
   last_sync_at?: string | null
 }
 
-async function adminAuthHeaders() {
+export async function adminAuthHeaders() {
   const { supabase } = await import("@/lib/supabase")
   const { data } = await supabase.auth.getSession()
   const token = data.session?.access_token
@@ -345,21 +345,10 @@ export async function getPatients() {
   }>
 }
 
-export async function getNextPatientUserId() {
-  const res = await fetch(`${serverUrl()}/api/admin/patients/next-user-id`, {
-    headers: await adminAuthHeaders(),
-  })
-  const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body?.error || "Unable to get the next User ID.")
-  return String(body.userId || "")
-}
-
 export async function createAdminPatientAccount(payload: {
-  // Left out: the server gives the next User ID (P011 after P010).
-  userId?: string
+  platform: "mobile" | "web"
   password?: string
   useDefaultPassword?: boolean
-  // Given when the admin fills in the whole profile for the patient.
   profile?: AdminProfileUpdate
 }) {
   let res: Response
@@ -519,14 +508,14 @@ export async function backfillPatientUserIds() {
 }
 
 export type AdminProfileUpdate = {
-  fullName?: string
-  dateOfBirth?: string
-  ic?: string
-  systolicBp?: number
-  diastolicBp?: number
-  heartRate?: number
-  dryWeight?: number
-  height?: number
+  fullName?: string | null
+  dateOfBirth?: string | null
+  ic?: string | null
+  systolicBp?: number | null
+  diastolicBp?: number | null
+  heartRate?: number | null
+  dryWeight?: number | null
+  height?: number | null
 }
 
 export async function updateAdminPatientProfile(
@@ -627,6 +616,17 @@ export async function updateAdminPatientTargetSteps(
     patientId: string
     targetSteps: number
   }
+}
+
+export async function updateAdminPatientWaterLimit(patientId: string, waterLimitMl: number | null) {
+  const res = await fetch(`${serverUrl()}/api/admin/patients/${encodeURIComponent(patientId)}/water-limit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(await adminAuthHeaders()) },
+    body: JSON.stringify({ waterLimitMl }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body?.error || `Failed to update water limit (${res.status})`)
+  return body as { patientId: string; waterLimitMl: number | null }
 }
 
 export async function getPatientProfile(
@@ -1130,6 +1130,15 @@ export async function processWeightImage(
  * exerciseGoals contains the patient's weekly exercise target
  * and their achievement rating from 1 to 5.
  */
+export type MedicineHistoryRow = {
+  id: string
+  medicine_name: string
+  dose: string | null
+  timing: string | null
+  effective_from: string
+  effective_to: string | null
+}
+
 export type AdminPatientFullData = {
   patientId: string
 
@@ -1158,6 +1167,7 @@ export type AdminPatientFullData = {
     symptoms?: any[]
     waterSalt?: any[]
     medications?: any[]
+    medicineHistory?: MedicineHistoryRow[]
     reminders?: any[]
   }
 

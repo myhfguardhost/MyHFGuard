@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { generatePatientPdf } from "@/lib/pdf";
+import { savedAdminOverview } from "@/lib/adminOverview";
 import { patientDisplayName } from "@/lib/patientName";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { AdminPatientFullData, getAdminPatientFullData, PatientProfile, resetAdminPatientPassword } from "@/lib/api";
@@ -38,6 +39,10 @@ import { DateRange } from "react-day-picker";
 import AdminSidebar from "@/components/admin/AdminSidebar";
 import AdminTopBar from "@/components/admin/AdminTopBar";
 import PatientTargetStepsControl from "@/components/admin/PatientTargetStepsControl";
+import PatientWaterLimitControl from "@/components/admin/PatientWaterLimitControl";
+import MedicineTimeline from "@/components/admin/MedicineTimeline";
+import AdminConfirmDialog from "@/components/admin/AdminConfirmDialog";
+import { englishDateTime } from "@/lib/adminDate";
 import PatientProfileEditor from "@/components/admin/PatientProfileEditor";
 
 type DatePreset = "7D" | "1M" | "3M" | "6M" | "1Y" | "3Y";
@@ -82,7 +87,7 @@ function formatFullDateTime(value: any) {
   if (!value) return "-";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value).replace("T", " ").slice(0, 19);
-  return date.toLocaleString();
+  return englishDateTime(date);
 }
 
 function formatDateOnly(value: any) {
@@ -196,8 +201,8 @@ function WaterSaltTooltip({ active, payload }: any) {
       <div className="flex items-center justify-between gap-3">
         <span>Water</span>
         <span className="font-medium text-slate-900">
-          {point.water !== null ? `${point.water.toLocaleString()} ml` : "-"}
-          {point.limit ? <span className="font-normal text-slate-400"> / {point.limit.toLocaleString()}</span> : null}
+          {point.water !== null ? `${point.water.toLocaleString("en-GB")} ml` : "-"}
+          {point.limit ? <span className="font-normal text-slate-400"> / {point.limit.toLocaleString("en-GB")}</span> : null}
         </span>
       </div>
       <div className="mt-1 flex items-center justify-between gap-3">
@@ -222,7 +227,7 @@ function WaterSaltSummary({ points }: { points: any[] }) {
   const avgSalt = avg(salts);
   const items = [
     { label: "Days logged", value: String(points.length) },
-    { label: "Avg water", value: avgWater !== null ? `${Math.round(avgWater).toLocaleString()} ml` : "-" },
+    { label: "Avg water", value: avgWater !== null ? `${Math.round(avgWater).toLocaleString("en-GB")} ml` : "-" },
     { label: "Over water limit", value: `${overLimit} day${overLimit === 1 ? "" : "s"}`, alert: overLimit > 0 },
     { label: "Avg salt score", value: avgSalt !== null ? avgSalt.toFixed(1) : "-" },
     { label: "High-salt days", value: `${highSalt} day${highSalt === 1 ? "" : "s"}`, alert: highSalt > 0 },
@@ -426,6 +431,7 @@ export default function PatientDetail() {
   const backPath = location.state?.from || "/admin/patients";
 
   const [profile, setProfile] = useState<PatientProfile | null>(null);
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const [fullData, setFullData] = useState<AdminPatientFullData | null>(null);
   const [vitals, setVitals] = useState<any>({
     spo2: [],
@@ -458,101 +464,109 @@ export default function PatientDetail() {
     try {
       const startStr = format(startOfDay(startDate), "yyyy-MM-dd");
       const endStr = format(endOfDay(endDate), "yyyy-MM-dd");
-      const data = await getAdminPatientFullData(patientId, startStr, endStr);
-
-      if (!data?.patient && !data?.profile) {
-        toast.error("Patient not found or no profile data returned");
+      const saved = savedAdminOverview()?.data[patientId];
+      if (!fullData && saved?.range?.startDate === startStr && saved.range.endDate === endStr) {
+        showData(patientId, saved);
       }
 
-      const patient = data.patient || {};
-      const profileRow = data.profile || {};
-      const profileData: PatientProfile = {
-        patient_id: patient.patient_id || patientId,
-        assigned_user_id: patient.assigned_user_id || profileRow.assigned_user_id || null,
-        full_name: profileRow.full_name || null,
-        first_name: patient.first_name || profileRow.first_name || profileRow.full_name || "",
-        last_name: patient.last_name || profileRow.last_name || "",
-        email: patient.email || profileRow.email || null,
-        created_at: patient.created_at || profileRow.created_at || null,
-        last_sign_in_at: patient.last_sign_in_at || null,
-        date_of_birth: patient.date_of_birth || patient.dob || profileRow.date_of_birth || profileRow.dob,
-      };
-
-      setProfile(profileData);
-      setFullData(data);
-
-      const spo2Data = data.vitals?.spo2 || [];
-      const stepsData = data.vitals?.steps || [];
-      const bpData = data.vitals?.bp || [];
-      const weightDayData = data.vitals?.weight || [];
-      const weightSamples = data.vitals?.weightSamples || [];
-
-      const formattedSpo2 = spo2Data
-        .map((record: any) => ({
-          fullDate: record.date,
-          date: formatChartDate(record.date),
-          min: toPositiveNumber(record.spo2_min),
-          avg: toPositiveNumber(record.spo2_avg),
-          max: toPositiveNumber(record.spo2_max),
-          count: toZeroOrPositiveNumber(record.spo2_count),
-        }))
-        .filter(
-          (record: any) =>
-            record.min !== null || record.avg !== null || record.max !== null
-        );
-
-      const formattedSteps = stepsData
-        .map((record: any) => ({
-          fullDate: record.date,
-          date: formatChartDate(record.date),
-          count: toZeroOrPositiveNumber(
-            record.steps_total ?? record.total_steps ?? record.steps
-          ),
-        }))
-        .filter((record: any) => record.count !== null);
-
-      const formattedBp = bpData
-        .map((reading: any) => ({
-          fullDate: reading.reading_date,
-          time: formatDateOnly(reading.reading_date),
-          systolic: toPositiveNumber(
-            reading.systolic ?? reading.bp_systolic ?? reading.sys
-          ),
-          diastolic: toPositiveNumber(
-            reading.diastolic ?? reading.bp_diastolic ?? reading.dia
-          ),
-          pulse: toPositiveNumber(reading.pulse ?? reading.bp_pulse),
-        }))
-        .filter(
-          (record: any) =>
-            record.systolic !== null || record.diastolic !== null || record.pulse !== null
-        );
-
-      const formattedWeight = (weightDayData.length > 0 ? weightDayData : [...weightSamples].reverse())
-        .map((record: any) => {
-          const dateValue = record.date || record.time_ts;
-          return {
-            fullDate: dateValue,
-            date: formatChartDate(dateValue),
-            kg: toPositiveNumber(
-              record.kg_avg ?? record.kg ?? record.value ?? record.weight_kg
-            ),
-          };
-        })
-        .filter((record: any) => record.kg !== null);
-
-      setVitals({
-        spo2: formattedSpo2,
-        steps: formattedSteps,
-        bp: formattedBp,
-        weight: formattedWeight,
-      });
+      const data = await getAdminPatientFullData(patientId, startStr, endStr);
+      showData(patientId, data);
     } catch (error: any) {
       console.error("Fetch error:", error);
       toast.error(error?.message || "Failed to fetch patient data");
     } finally {
       setLoading(false);
     }
+  };
+
+  const showData = (patientId: string, data: AdminPatientFullData) => {
+    if (!data?.patient && !data?.profile) {
+      toast.error("Patient not found or no profile data returned");
+    }
+
+    const patient = data.patient || {};
+    const profileRow = data.profile || {};
+    const profileData: PatientProfile = {
+      patient_id: patient.patient_id || patientId,
+      assigned_user_id: patient.assigned_user_id || profileRow.assigned_user_id || null,
+      full_name: profileRow.full_name || null,
+      first_name: patient.first_name || profileRow.first_name || profileRow.full_name || "",
+      last_name: patient.last_name || profileRow.last_name || "",
+      email: patient.email || profileRow.email || null,
+      created_at: patient.created_at || profileRow.created_at || null,
+      last_sign_in_at: patient.last_sign_in_at || null,
+      date_of_birth: patient.date_of_birth || patient.dob || profileRow.date_of_birth || profileRow.dob,
+    };
+
+    setProfile(profileData);
+    setFullData(data);
+
+    const spo2Data = data.vitals?.spo2 || [];
+    const stepsData = data.vitals?.steps || [];
+    const bpData = data.vitals?.bp || [];
+    const weightDayData = data.vitals?.weight || [];
+    const weightSamples = data.vitals?.weightSamples || [];
+
+    const formattedSpo2 = spo2Data
+      .map((record: any) => ({
+        fullDate: record.date,
+        date: formatChartDate(record.date),
+        min: toPositiveNumber(record.spo2_min),
+        avg: toPositiveNumber(record.spo2_avg),
+        max: toPositiveNumber(record.spo2_max),
+        count: toZeroOrPositiveNumber(record.spo2_count),
+      }))
+      .filter(
+        (record: any) =>
+          record.min !== null || record.avg !== null || record.max !== null
+      );
+
+    const formattedSteps = stepsData
+      .map((record: any) => ({
+        fullDate: record.date,
+        date: formatChartDate(record.date),
+        count: toZeroOrPositiveNumber(
+          record.steps_total ?? record.total_steps ?? record.steps
+        ),
+      }))
+      .filter((record: any) => record.count !== null);
+
+    const formattedBp = bpData
+      .map((reading: any) => ({
+        fullDate: reading.reading_date,
+        time: formatDateOnly(reading.reading_date),
+        systolic: toPositiveNumber(
+          reading.systolic ?? reading.bp_systolic ?? reading.sys
+        ),
+        diastolic: toPositiveNumber(
+          reading.diastolic ?? reading.bp_diastolic ?? reading.dia
+        ),
+        pulse: toPositiveNumber(reading.pulse ?? reading.bp_pulse),
+      }))
+      .filter(
+        (record: any) =>
+          record.systolic !== null || record.diastolic !== null || record.pulse !== null
+      );
+
+    const formattedWeight = (weightDayData.length > 0 ? weightDayData : [...weightSamples].reverse())
+      .map((record: any) => {
+        const dateValue = record.date || record.time_ts;
+        return {
+          fullDate: dateValue,
+          date: formatChartDate(dateValue),
+          kg: toPositiveNumber(
+            record.kg_avg ?? record.kg ?? record.value ?? record.weight_kg
+          ),
+        };
+      })
+      .filter((record: any) => record.kg !== null);
+
+    setVitals({
+      spo2: formattedSpo2,
+      steps: formattedSteps,
+      bp: formattedBp,
+      weight: formattedWeight,
+    });
   };
 
   const setSevenDayPreset = () => {
@@ -601,10 +615,6 @@ export default function PatientDetail() {
   const resetPatientPassword = async () => {
     if (!profile || resettingPassword) return;
     const userId = profile.assigned_user_id || profile.patient_id;
-    const confirmed = window.confirm(
-      `Reset the password for ${userId} to the default password? The patient's current password will stop working.`
-    );
-    if (!confirmed) return;
 
     try {
       setResettingPassword(true);
@@ -694,7 +704,7 @@ export default function PatientDetail() {
                   <div className="flex flex-wrap gap-2">
                     <Button
                       variant="outline"
-                      onClick={resetPatientPassword}
+                      onClick={() => setConfirmingReset(true)}
                       disabled={resettingPassword}
                       className="border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
                     >
@@ -737,17 +747,39 @@ export default function PatientDetail() {
                   </div>
                 </div>
 
-                <PatientTargetStepsControl
-                  patientId={profile.patient_id}
-                  initialTarget={fullData?.profile?.target_steps ?? 3000}
-                  onUpdated={(target) =>
-                    setFullData((current) =>
-                      current
-                        ? { ...current, profile: { ...(current.profile || {}), target_steps: target } }
-                        : current
-                    )
-                  }
+                <AdminConfirmDialog
+                  open={confirmingReset}
+                  title={`Reset the password for ${profile.assigned_user_id || profile.patient_id}?`}
+                  description="It will change to the default password. The patient's current password will stop working."
+                  actionLabel="Reset password"
+                  onConfirm={resetPatientPassword}
+                  onClose={() => setConfirmingReset(false)}
                 />
+
+                <div className="grid gap-5 lg:grid-cols-2">
+                  <PatientTargetStepsControl
+                    patientId={profile.patient_id}
+                    initialTarget={fullData?.profile?.target_steps ?? 3000}
+                    onUpdated={(target) =>
+                      setFullData((current) =>
+                        current
+                          ? { ...current, profile: { ...(current.profile || {}), target_steps: target } }
+                          : current
+                      )
+                    }
+                  />
+                  <PatientWaterLimitControl
+                    patientId={profile.patient_id}
+                    initialLimit={fullData?.profile?.water_limit_ml}
+                    onUpdated={(limit) =>
+                      setFullData((current) =>
+                        current
+                          ? { ...current, profile: { ...(current.profile || {}), water_limit_ml: limit } }
+                          : current
+                      )
+                    }
+                  />
+                </div>
 
                 <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-sm lg:flex-row lg:items-center lg:justify-between">
                   <div className="flex flex-wrap items-center gap-2">
@@ -932,6 +964,85 @@ export default function PatientDetail() {
                     </Card>
                   </div>
 
+                  <div className="space-y-6">
+                    <Card className="overflow-hidden border-slate-200 bg-white text-slate-900 shadow-sm">
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-slate-900">Water and Salt Trend</CardTitle>
+                        <p className="text-sm text-slate-500">
+                          Bars show water drunk each day, coloured by the patient&apos;s water limit. The line shows the day&apos;s salt score (3 = low, 9 = high).
+                        </p>
+                      </CardHeader>
+                      <CardContent>
+                        {waterSaltTrend.length === 0 ? (
+                          <NoData message="No water or salt data available for this period" />
+                        ) : (
+                          <>
+                            <WaterSaltSummary points={waterSaltTrend} />
+                            <ChartFrame>
+                              {(chartWidth, chartHeight) => {
+                                const limits = waterSaltTrend.map((p: any) => p.limit).filter(Boolean);
+                                const sameLimit = limits.length > 0 && limits.every((v: number) => v === limits[0]) ? limits[0] : null;
+                                const topWater = Math.max(0, ...waterSaltTrend.map((p: any) => Math.max(p.water || 0, p.limit || 0)));
+                                const waterMax = Math.max(500, Math.ceil((topWater * 1.15) / 250) * 250);
+                                return (
+                                  <ComposedChart width={chartWidth} height={chartHeight} data={waterSaltTrend} margin={{ top: 16, right: 8, left: 0, bottom: 8 }} barCategoryGap="30%">
+                                    <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: "#475569" }} tickLine={false} axisLine={{ stroke: "#cbd5e1" }} interval="preserveStartEnd" minTickGap={16} />
+                                    <YAxis yAxisId="water" domain={[0, waterMax]} tick={{ fontSize: 12, fill: "#475569" }} tickLine={false} axisLine={false} width={56} tickFormatter={(v) => `${v}`} label={{ value: "Water (ml)", angle: -90, position: "insideLeft", offset: 10, style: { fill: "#64748b", fontSize: 12 } }} />
+                                    <YAxis yAxisId="salt" orientation="right" domain={[0, 9]} ticks={[0, 3, 6, 9]} tick={{ fontSize: 12, fill: "#475569" }} tickLine={false} axisLine={false} width={44} label={{ value: "Salt", angle: 90, position: "insideRight", offset: 10, style: { fill: "#64748b", fontSize: 12 } }} />
+                                    <Tooltip content={<WaterSaltTooltip />} cursor={{ fill: "#f1f5f9" }} />
+                                    {sameLimit ? (
+                                      <ReferenceLine yAxisId="water" y={sameLimit} stroke="#94a3b8" strokeDasharray="6 4" label={{ value: `Limit ${sameLimit.toLocaleString("en-GB")} ml`, position: "insideTopLeft", fill: "#64748b", fontSize: 12 }} />
+                                    ) : null}
+                                    <Bar yAxisId="water" dataKey="water" name="Water (ml)" fill="#0ea5e9" radius={[6, 6, 0, 0]} maxBarSize={44} isAnimationActive={false}>
+                                      {waterSaltTrend.map((p: any) => (
+                                        <Cell key={p.day} fill={p.waterStatus === "red" ? "#f87171" : p.waterStatus === "orange" ? "#fbbf24" : "#38bdf8"} />
+                                      ))}
+                                    </Bar>
+                                    {!sameLimit && limits.length > 0 ? (
+                                      <Line yAxisId="water" type="stepAfter" dataKey="limit" name="Water limit (ml)" stroke="#94a3b8" strokeDasharray="6 4" strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
+                                    ) : null}
+                                    <Line
+                                      yAxisId="salt"
+                                      type="monotone"
+                                      dataKey="salt"
+                                      name="Salt score"
+                                      stroke="#f97316"
+                                      strokeWidth={3}
+                                      connectNulls
+                                      isAnimationActive={false}
+                                      dot={(props: any) => {
+                                        const { cx, cy, payload, index } = props;
+                                        if (cx == null || cy == null || payload?.salt == null) return <g key={`salt-dot-${index}`} />;
+                                        const color = payload.saltStatus ? DIET_STATUS_STYLE[payload.saltStatus as DietStatus].color : "#f97316";
+                                        return <circle key={`salt-dot-${index}`} cx={cx} cy={cy} r={6} fill={color} stroke="#ffffff" strokeWidth={2} />;
+                                      }}
+                                      activeDot={(props: any) => {
+                                        const { cx, cy, payload } = props;
+                                        if (cx == null || cy == null) return <g />;
+                                        const color = payload?.saltStatus ? DIET_STATUS_STYLE[payload.saltStatus as DietStatus].color : "#f97316";
+                                        return <circle cx={cx} cy={cy} r={8} fill={color} stroke="#ffffff" strokeWidth={2} />;
+                                      }}
+                                    />
+                                  </ComposedChart>
+                                );
+                              }}
+                            </ChartFrame>
+                            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-sky-400" />Within water limit</span>
+                              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-amber-400" />Slightly over (up to 10%)</span>
+                              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-red-400" />Over limit</span>
+                              <span className="inline-flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-slate-400" />Water limit</span>
+                              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-green-600" />Salt low · <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />moderate · <span className="h-2.5 w-2.5 rounded-full bg-red-600" />high</span>
+                            </div>
+                          </>
+                        )}
+                      </CardContent>
+                    </Card>
+
+                    <MedicineTimeline history={fullData?.logs?.medicineHistory || []} current={medicationRows} />
+                  </div>
+
                   <h3 className="text-xl font-bold text-slate-900">Raw Band and Self-care Data Logs</h3>
 
                   <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
@@ -1008,100 +1119,6 @@ export default function PatientDetail() {
                         )}
                       </CardContent>
                     </Card>
-
-                    <Card className="overflow-hidden border-slate-200 bg-white text-slate-900 shadow-sm xl:col-span-2">
-                      <CardHeader className="pb-3">
-                        <CardTitle className="text-slate-900">Water and Salt Trend</CardTitle>
-                        <p className="text-sm text-slate-500">
-                          Bars show water drunk each day, coloured by the patient&apos;s water limit. The line shows the day&apos;s salt score (3 = low, 9 = high).
-                        </p>
-                      </CardHeader>
-                      <CardContent>
-                        {waterSaltTrend.length === 0 ? (
-                          <NoData message="No water or salt data available for this period" />
-                        ) : (
-                          <>
-                            <WaterSaltSummary points={waterSaltTrend} />
-                            <ChartFrame>
-                              {(chartWidth, chartHeight) => {
-                                const limits = waterSaltTrend.map((p: any) => p.limit).filter(Boolean);
-                                const sameLimit = limits.length > 0 && limits.every((v: number) => v === limits[0]) ? limits[0] : null;
-                                const topWater = Math.max(0, ...waterSaltTrend.map((p: any) => Math.max(p.water || 0, p.limit || 0)));
-                                const waterMax = Math.max(500, Math.ceil((topWater * 1.15) / 250) * 250);
-                                return (
-                                  <ComposedChart width={chartWidth} height={chartHeight} data={waterSaltTrend} margin={{ top: 16, right: 8, left: 0, bottom: 8 }} barCategoryGap="30%">
-                                    <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: "#475569" }} tickLine={false} axisLine={{ stroke: "#cbd5e1" }} interval="preserveStartEnd" minTickGap={16} />
-                                    <YAxis yAxisId="water" domain={[0, waterMax]} tick={{ fontSize: 12, fill: "#475569" }} tickLine={false} axisLine={false} width={56} tickFormatter={(v) => `${v}`} label={{ value: "Water (ml)", angle: -90, position: "insideLeft", offset: 10, style: { fill: "#64748b", fontSize: 12 } }} />
-                                    <YAxis yAxisId="salt" orientation="right" domain={[0, 9]} ticks={[0, 3, 6, 9]} tick={{ fontSize: 12, fill: "#475569" }} tickLine={false} axisLine={false} width={44} label={{ value: "Salt", angle: 90, position: "insideRight", offset: 10, style: { fill: "#64748b", fontSize: 12 } }} />
-                                    <Tooltip content={<WaterSaltTooltip />} cursor={{ fill: "#f1f5f9" }} />
-                                    {sameLimit ? (
-                                      <ReferenceLine yAxisId="water" y={sameLimit} stroke="#94a3b8" strokeDasharray="6 4" label={{ value: `Limit ${sameLimit.toLocaleString()} ml`, position: "insideTopLeft", fill: "#64748b", fontSize: 12 }} />
-                                    ) : null}
-                                    <Bar yAxisId="water" dataKey="water" name="Water (ml)" fill="#0ea5e9" radius={[6, 6, 0, 0]} maxBarSize={44} isAnimationActive={false}>
-                                      {waterSaltTrend.map((p: any) => (
-                                        <Cell key={p.day} fill={p.waterStatus === "red" ? "#f87171" : p.waterStatus === "orange" ? "#fbbf24" : "#38bdf8"} />
-                                      ))}
-                                    </Bar>
-                                    {!sameLimit && limits.length > 0 ? (
-                                      <Line yAxisId="water" type="stepAfter" dataKey="limit" name="Water limit (ml)" stroke="#94a3b8" strokeDasharray="6 4" strokeWidth={2} dot={false} connectNulls isAnimationActive={false} />
-                                    ) : null}
-                                    <Line
-                                      yAxisId="salt"
-                                      type="monotone"
-                                      dataKey="salt"
-                                      name="Salt score"
-                                      stroke="#f97316"
-                                      strokeWidth={3}
-                                      connectNulls
-                                      isAnimationActive={false}
-                                      dot={(props: any) => {
-                                        const { cx, cy, payload, index } = props;
-                                        if (cx == null || cy == null || payload?.salt == null) return <g key={`salt-dot-${index}`} />;
-                                        const color = payload.saltStatus ? DIET_STATUS_STYLE[payload.saltStatus as DietStatus].color : "#f97316";
-                                        return <circle key={`salt-dot-${index}`} cx={cx} cy={cy} r={6} fill={color} stroke="#ffffff" strokeWidth={2} />;
-                                      }}
-                                      activeDot={(props: any) => {
-                                        const { cx, cy, payload } = props;
-                                        if (cx == null || cy == null) return <g />;
-                                        const color = payload?.saltStatus ? DIET_STATUS_STYLE[payload.saltStatus as DietStatus].color : "#f97316";
-                                        return <circle cx={cx} cy={cy} r={8} fill={color} stroke="#ffffff" strokeWidth={2} />;
-                                      }}
-                                    />
-                                  </ComposedChart>
-                                );
-                              }}
-                            </ChartFrame>
-                            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-                              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-sky-400" />Within water limit</span>
-                              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-amber-400" />Slightly over (up to 10%)</span>
-                              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-red-400" />Over limit</span>
-                              <span className="inline-flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-slate-400" />Water limit</span>
-                              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-green-600" />Salt low · <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />moderate · <span className="h-2.5 w-2.5 rounded-full bg-red-600" />high</span>
-                            </div>
-                          </>
-                        )}
-                      </CardContent>
-                    </Card>
-
-                    <Card className="overflow-hidden border-slate-200 bg-white text-slate-900 shadow-sm xl:col-span-2">
-                      <CardHeader><CardTitle className="text-slate-900">Medication Records</CardTitle></CardHeader>
-                      <CardContent>
-                        {!hasRows(medicationRows) ? <MiniEmpty /> : (
-                          <Table>
-                            <TableHeader><TableRow><TableHead>Medication/Class</TableHead><TableHead>Schedule</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
-                            <TableBody>{medicationRows.map((row: any, index: number) => (
-                              <TableRow key={row.id || index}>
-                                <TableCell>{row.name || row.medication_name || row.class || "-"}</TableCell>
-                                <TableCell>{row.schedule || row.frequency || row.notify_hour || "-"}</TableCell>
-                                <TableCell>{row.active === false ? "Inactive" : "Active"}</TableCell>
-                              </TableRow>
-                            ))}</TableBody>
-                          </Table>
-                        )}
-                      </CardContent>
-                    </Card>
-
                   </div>
                 </div>
 

@@ -1,13 +1,14 @@
+import { englishDateTime } from "@/lib/adminDate";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { KeyRound, Loader2, RefreshCw } from "lucide-react";
+import { KeyRound, Loader2 } from "lucide-react";
 
 import {
   getAdminPasswordHelpRequests,
   PasswordHelpRequest,
 } from "@/lib/api";
 
-export default function PasswordHelpRequests() {
+export default function PasswordHelpRequests({ refreshCount = 0 }: { refreshCount?: number }) {
   const navigate = useNavigate();
   const [requests, setRequests] = useState<PasswordHelpRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -30,35 +31,24 @@ export default function PasswordHelpRequests() {
     loadRequests();
     const timer = window.setInterval(loadRequests, 60000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [refreshCount]);
 
   return (
-    <section className="mb-5 overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-sm">
-      <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <KeyRound className="h-5 w-5 text-amber-600" />
-            <h2 className="text-lg font-bold">Password Help Requests</h2>
-          </div>
-          <p className="mt-1 text-sm text-slate-500">
-            Patients who requested help accessing MyHFGuard.
+    <section data-scroll-box className="shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-sm">
+      <div className="-mb-px flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-2 font-semibold">
+            <KeyRound className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+            Password Help Requests
+          </h2>
+          <p className="text-sm text-slate-600">
+            {requests.length === 0 && !loading && !error ? "No pending requests." : "Patients awaiting login assistance"}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
-            {requests.length} pending
-          </span>
-          <button
-            type="button"
-            onClick={loadRequests}
-            disabled={loading}
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-        </div>
+        <span className="w-fit shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+          {requests.length} pending
+        </span>
       </div>
 
       {loading && requests.length === 0 ? (
@@ -68,23 +58,19 @@ export default function PasswordHelpRequests() {
         </div>
       ) : error ? (
         <div className="px-4 py-6 text-sm text-red-600">{error}</div>
-      ) : requests.length === 0 ? (
-        <div className="px-4 py-8 text-center text-sm text-slate-500">
-          No pending password-help requests.
-        </div>
-      ) : (
-        <div className="divide-y divide-slate-200">
+      ) : requests.length === 0 ? null : (
+        <div data-scroll-box className="max-h-[170px] space-y-2 overflow-y-auto p-3 [scrollbar-color:#cbd5e1_transparent] [scrollbar-width:thin]">
           {requests.map((request) => (
             <div
               key={request.id}
-              className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between"
+              className="flex items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3"
             >
               <div>
-                <p className="font-semibold text-slate-900">
-                  User ID: {request.assigned_user_id}
+                <p className="text-sm font-semibold text-slate-900">
+                  {String(request.assigned_user_id || "").toUpperCase()}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Requested {new Date(request.created_at).toLocaleString()}
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Requested {englishDateTime(request.created_at)}
                 </p>
               </div>
 
@@ -95,9 +81,9 @@ export default function PasswordHelpRequests() {
                     state: { from: "/admin/dashboard" },
                   })
                 }
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+                className="h-8 shrink-0 rounded-lg bg-cyan-600 px-3 text-xs font-semibold text-white hover:bg-cyan-500"
               >
-                View Patient
+                View Profile
               </button>
             </div>
           ))}

@@ -17,6 +17,8 @@ type AdminTopBarProps = {
   exportPDF?: () => void;
   exportExcel?: () => void;
   onRefresh?: () => void;
+  refreshing?: boolean;
+  updatedAt?: Date | null;
   onMenuClick?: () => void;
   showExport?: boolean;
   showRefresh?: boolean;
@@ -31,6 +33,8 @@ export default function AdminTopBar({
   exportPDF,
   exportExcel,
   onRefresh,
+  refreshing = false,
+  updatedAt = null,
   onMenuClick,
   showExport = true,
   showRefresh = true,
@@ -58,14 +62,20 @@ export default function AdminTopBar({
 
 
         <div className="relative flex flex-wrap items-center justify-end gap-2">
+          {updatedAt && (
+            <span className="text-sm text-slate-500">
+              Updated {updatedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+            </span>
+          )}
           {showRefresh && onRefresh && (
             <button
               type="button"
               onClick={onRefresh}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+              disabled={refreshing}
+              className="disabled:opacity-60 inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
             >
-              <RefreshCw size={16} />
-              Refresh
+              <RefreshCw size={16} className={refreshing ? "animate-spin" : undefined} />
+              {refreshing ? "Updating..." : "Refresh"}
             </button>
           )}
 

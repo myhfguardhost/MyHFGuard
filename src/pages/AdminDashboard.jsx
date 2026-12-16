@@ -1,17 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
-import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
 import { useNavigate } from "react-router-dom";
 
-import { getPatients, sendPatientNotification, serverUrl } from "@/lib/api";
-import { buildAlerts, pickWorstStatus } from "@/lib/adminAlertUtils";
+import { loadAdminOverview, savedAdminOverview } from "@/lib/adminOverview";
+import { pickWorstStatus } from "@/lib/adminAlertUtils";
+import { getAlertRecordTime, getLastDataUpdate, patientAlerts } from "@/lib/adminPatientAlerts";
 
 import AdminSidebar from "@/components/admin/AdminSidebar";
 import AdminTopBar from "@/components/admin/AdminTopBar";
+import AdminWarningAlerts from "@/components/admin/AdminWarningAlerts";
 import AdminRecentAlerts from "@/components/admin/AdminRecentAlerts";
 import AdminSummaryPanels from "@/components/admin/AdminSummaryPanels";
 import AdminActivityFeed from "@/components/admin/AdminActivityFeed";
@@ -26,12 +25,11 @@ export default function AdminDashboard() {
   const [summary, setSummary] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [acknowledgedAlerts, setAcknowledgedAlerts] = useState([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [refreshCount, setRefreshCount] = useState(0);
   const [showExportBox, setShowExportBox] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  const API = serverUrl();
-  const DEMO_MODE = false;
 
   const getDateTime = (value) => {
     const time = new Date(value || 0).getTime();
@@ -43,28 +41,6 @@ export default function AdminDashboard() {
     const month = String(date.getMonth() + 1).padStart(2, "0");
     const day = String(date.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
-  };
-
-  const getEmptyVitals = () => ({
-    vitals: {
-      hr: [],
-      spo2: [],
-      steps: [],
-      bp: [],
-      weight: [],
-    },
-  });
-
-  const hasVitalsData = (data) => {
-    const vitals = data?.vitals || {};
-
-    return (
-      (Array.isArray(vitals.weight) && vitals.weight.length > 0) ||
-      (Array.isArray(vitals.bp) && vitals.bp.length > 0) ||
-      (Array.isArray(vitals.hr) && vitals.hr.length > 0) ||
-      (Array.isArray(vitals.spo2) && vitals.spo2.length > 0) ||
-      (Array.isArray(vitals.steps) && vitals.steps.length > 0)
-    );
   };
 
   const latestByTime = (rows = [], getter = (row) => row?.time) => {
@@ -118,148 +94,92 @@ export default function AdminDashboard() {
     };
   };
 
-  async function fetchLatestSevenDayVitals(realPatientId) {
-    const today = localDateKey(new Date());
-    const url = `${API}/patient/vitals?patientId=${encodeURIComponent(
-      realPatientId
-    )}&period=weekly&date=${today}&tzOffsetMin=480`;
+  const sevenDayVitals = (item) => {
+    const v = item?.vitals || {};
+    const round = (value) => Math.round(Number(value) || 0);
+    let weight = (v.weight || [])
+      .map((row) => ({ time: row.date, value: Number(row.kg_avg) }))
+      .filter((row) => row.value > 0);
 
-    try {
-      const res = await fetch(url);
-
-      if (!res.ok) {
-        console.error(
-          "[AdminDashboard] latest 7-day vitals fetch failed",
-          res.status,
-          res.statusText
-        );
-        return getEmptyVitals();
-      }
-
-      const data = await res.json();
-      return hasVitalsData(data) ? data : getEmptyVitals();
-    } catch (error) {
-      console.error(
-        "[AdminDashboard] latest 7-day vitals fetch failed",
-        error
-      );
-      return getEmptyVitals();
+    if (!(v.weight || []).length) {
+      const byDay = new Map();
+      (v.weightSamples || []).forEach((row) => {
+        const day = new Date(Date.parse(row.time_ts) + 8 * 3600000).toISOString().slice(0, 10);
+        byDay.set(day, [...(byDay.get(day) || []), Number(row.kg)]);
+      });
+      weight = [...byDay.entries()]
+        .map(([time, values]) => ({
+          time,
+          value: Number((values.reduce((sum, kg) => sum + kg, 0) / values.length).toFixed(1)),
+        }))
+        .sort((a, b) => a.time.localeCompare(b.time));
     }
-  }
+
+    return {
+      vitals: {
+        hr: (v.hr || []).map((r) => ({ time: r.date, min: round(r.hr_min), avg: round(r.hr_avg), max: round(r.hr_max) })),
+        spo2: (v.spo2 || []).map((r) => ({ time: r.date, min: round(r.spo2_min), avg: round(r.spo2_avg), max: round(r.spo2_max) })),
+        steps: (v.steps || []).map((r) => ({ time: r.date, count: round(r.steps_total) })),
+        bp: (v.bp || []).map((r) => ({
+          time: `${r.reading_date}T${r.reading_time}`,
+          systolic: r.systolic,
+          diastolic: r.diastolic,
+          pulse: r.pulse,
+        })),
+        weight,
+      },
+    };
+  };
+
+  const showOverview = (overview) => {
+    const todayKey = localDateKey(new Date());
+    const checkedAt = new Date().toISOString();
+    const patientRows = [...overview.patients].sort(
+      (a, b) => getDateTime(b.created_at) - getDateTime(a.created_at)
+    );
+
+    const detailed = patientRows.map((patient) => {
+      const patientId = patient.patient_id;
+      const item = overview.data[patientId] || {};
+      const vitalsData = sevenDayVitals(item);
+      const summaryData = buildLatestSevenDaySummary({ summary: item.summary }, vitalsData, todayKey);
+      const alerts = patientAlerts(patientId, item).map((alert) => ({
+        ...alert,
+        record: getAlertRecordTime(item, alert.id, checkedAt),
+      }));
+
+      return {
+        patientId,
+        patientInfo: {
+          patient: {
+            ...(item.patient || {}),
+            full_name: patient.full_name || null,
+            assigned_user_id: patient.assigned_user_id || null,
+          },
+        },
+        summaryData,
+        vitalsData,
+        weeklyStatus: item.weeklyStatus,
+        waterSaltLog: item.logs?.waterSalt?.[0] || null,
+        lastDataUpdate: getLastDataUpdate(item),
+        alerts,
+        status: pickWorstStatus(alerts),
+        createdAt: summaryData.summary.lastSyncTs || patient.created_at || "",
+      };
+    });
+
+    detailed.sort((a, b) => getDateTime(b.createdAt) - getDateTime(a.createdAt));
+    setUsers(patientRows);
+    setSummary(detailed);
+    setLoading(false);
+  };
 
   async function fetchAll() {
     try {
-      setLoading(true);
+      setRefreshing(true);
       setError("");
-
-      // getPatients() automatically sends the current Supabase admin token
-      // as Authorization: Bearer <access_token>.
-      const patientsJson = await getPatients();
-
-      const patientRows = [...(patientsJson.patients || [])].sort((a, b) => {
-        return getDateTime(b.created_at) - getDateTime(a.created_at);
-      });
-
-      setUsers(patientRows);
-
-      const rangeEndDate = new Date();
-      const rangeStartDate = new Date(rangeEndDate);
-      rangeStartDate.setDate(rangeStartDate.getDate() - 6);
-      const rangeStart = localDateKey(rangeStartDate);
-      const rangeEnd = localDateKey(rangeEndDate);
-
-      const detailed = await Promise.all(
-        patientRows.map(async (patient, index) => {
-          const realPatientId = patient.patient_id;
-
-          const demoPatientId =
-            DEMO_MODE && index === 0
-              ? "demo-critical"
-              : DEMO_MODE && index === 1
-              ? "demo-warning"
-              : realPatientId;
-
-          const [
-            patientInfoRes,
-            summaryRes,
-            vitalsRes,
-            weeklyStatusRes,
-            waterSaltRes,
-          ] = await Promise.all([
-            fetch(`${API}/admin/patient-info?patientId=${realPatientId}`).then(
-              (r) => (r.ok ? r.json() : null)
-            ),
-
-            fetch(`${API}/patient/summary?patientId=${realPatientId}`).then(
-              (r) => (r.ok ? r.json() : null)
-            ),
-
-            fetchLatestSevenDayVitals(realPatientId),
-
-            fetch(
-              `${API}/patient/weekly-status?patientId=${realPatientId}&endDate=${rangeEnd}`
-            ).then((r) => (r.ok ? r.json() : null)),
-
-            supabase
-              .from("water_salt_logs")
-              .select("*")
-              .eq("patient_id", realPatientId)
-              .gte("entry_date", rangeStart)
-              .lte("entry_date", rangeEnd)
-              .order("entry_date", { ascending: false })
-              .limit(1)
-              .then(({ data, error }) =>
-                error ? null : data?.[0] || null
-              ),
-          ]);
-
-          const sevenDaySummary = buildLatestSevenDaySummary(
-            summaryRes,
-            vitalsRes,
-            rangeEnd
-          );
-
-          const alerts = buildAlerts({
-            patientId: demoPatientId,
-            summaryData: sevenDaySummary,
-            vitalsData: vitalsRes,
-            weeklyStatus: weeklyStatusRes,
-            demoMode: DEMO_MODE,
-          });
-
-          return {
-            patientId: realPatientId,
-            // The patient list carries the nickname and User ID; patient-info
-            // only has the account placeholder name, so merge both.
-            patientInfo: {
-              ...(patientInfoRes || {}),
-              patient: {
-                ...(patientInfoRes?.patient || {}),
-                full_name: patient.full_name || null,
-                assigned_user_id: patient.assigned_user_id || null,
-              },
-            },
-            summaryData: sevenDaySummary,
-            vitalsData: vitalsRes || getEmptyVitals(),
-            weeklyStatus: weeklyStatusRes,
-            waterSaltLog: waterSaltRes,
-            alerts,
-            status: pickWorstStatus(alerts),
-            createdAt:
-              sevenDaySummary?.summary?.lastSyncTs ||
-              patient.created_at ||
-              patientInfoRes?.patient?.created_at ||
-              patientInfoRes?.patient?.createdAt ||
-              "",
-          };
-        })
-      );
-
-      detailed.sort((a, b) => {
-        return getDateTime(b.createdAt) - getDateTime(a.createdAt);
-      });
-
-      setSummary(detailed);
+      showOverview(await loadAdminOverview());
+      setUpdatedAt(new Date());
     } catch (e) {
       console.error("[AdminDashboard] fetchAll error", e);
 
@@ -272,18 +192,22 @@ export default function AdminDashboard() {
       }
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }
 
   useEffect(() => {
+    const saved = savedAdminOverview();
+    if (saved) showOverview(saved);
     fetchAll();
-
-    const timer = setInterval(() => {
-      fetchAll();
-    }, 600000);
-
+    const timer = setInterval(fetchAll, 600000);
     return () => clearInterval(timer);
-  }, [API]);
+  }, []);
+
+  const refreshAll = () => {
+    setRefreshCount((count) => count + 1);
+    fetchAll();
+  };
 
   const dashboardData = useMemo(() => {
     const totalPatients = users.length;
@@ -297,11 +221,7 @@ export default function AdminDashboard() {
     let hrCount = 0;
     let stepsCount = 0;
 
-    let stable = 0;
-    let warning = 0;
-    let critical = 0;
 
-    const alerts = [];
 
     summary.forEach((item) => {
       const vitals = item.vitalsData?.vitals || {};
@@ -329,35 +249,7 @@ export default function AdminDashboard() {
         avgSteps += value;
         stepsCount++;
       });
-
-      if (item.status === "critical") critical++;
-      else if (item.status === "warning") warning++;
-      else stable++;
-
-      // "Waiting for step data" (level "info") is not a warning, so it never becomes the main alert.
-      const primaryAlert =
-        item.alerts.find((a) => a.level === "critical" || a.level === "warning") ||
-        item.alerts.find((a) => a.level === "stable") ||
-        item.alerts[0];
-
-      if (
-        primaryAlert &&
-        !acknowledgedAlerts.includes(`${item.patientId}-${primaryAlert.id}`)
-      ) {
-        alerts.push({
-          id: `${item.patientId}-${primaryAlert.id}`,
-          level: primaryAlert.level,
-          title: primaryAlert.title,
-          patientId: item.patientId,
-          message: primaryAlert.message,
-          createdAt: item.createdAt,
-        });
-      }
     });
-
-    alerts.sort(
-      (a, b) => getDateTime(b.createdAt) - getDateTime(a.createdAt)
-    );
 
     return {
       totalPatients,
@@ -366,14 +258,11 @@ export default function AdminDashboard() {
       avgSpo2: spo2Count ? Math.round(avgSpo2 / spo2Count) : "-",
       avgHr: hrCount ? Math.round(avgHr / hrCount) : "-",
       avgSteps: stepsCount ? Math.round(avgSteps / stepsCount) : "-",
-      stable,
-      warning,
-      critical,
-      alerts,
     };
-  }, [users, summary, acknowledgedAlerts]);
+  }, [users, summary]);
 
-  const exportExcel = () => {
+  const exportExcel = async () => {
+    const XLSX = await import("xlsx");
     const rows = summary.map((item) => {
       const patient = item.patientInfo?.patient || {};
       const s = item.summaryData?.summary || {};
@@ -423,11 +312,27 @@ export default function AdminDashboard() {
   const exportPDF = async () => {
     try {
       if (!exportRef.current) return;
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
 
       const canvas = await html2canvas(exportRef.current, {
         scale: 2,
         useCORS: true,
         backgroundColor: "#eef2f7",
+        onclone: (page) => {
+          page.querySelectorAll("details").forEach((row) => {
+            row.open = true;
+          });
+          page.querySelectorAll("[data-scroll-box]").forEach((box) => {
+            if (box.dataset.scrollBox === "part") {
+              box.style.height = "440px";
+              box.style.flex = "none";
+              return;
+            }
+            box.style.height = "auto";
+            box.style.maxHeight = "none";
+            box.style.overflow = "visible";
+          });
+        },
       });
 
       const imgData = canvas.toDataURL("image/png");
@@ -462,27 +367,12 @@ export default function AdminDashboard() {
     }
   };
 
-  const acknowledgeAlert = (alertId) => {
-    setAcknowledgedAlerts((prev) => [...prev, alertId]);
-    toast.success("Alert acknowledged");
-  };
-
-  const sendAlertNotification = async (alert) => {
-    try {
-      await sendPatientNotification({ patientId: alert.patientId, title: alert.title, message: alert.message, alertType: alert.type || alert.level, sourceAlertId: alert.id });
-      toast.success("MyHFGuard notification sent to the patient");
-    } catch (error) {
-      toast.error(error?.message || "Failed to send notification");
-    }
-  };
-
   const goToPatient = (patientId) => {
     navigate(`/admin/patient/${patientId}`, {
       state: { from: "/admin/dashboard" },
     });
   };
 
-  const alertsToShow = dashboardData.alerts.slice(0, 6);
 
   return (
     <div className="min-h-screen bg-[#eef2f7]">
@@ -497,7 +387,9 @@ export default function AdminDashboard() {
                 setShowExportBox={setShowExportBox}
                 exportPDF={exportPDF}
                 exportExcel={exportExcel}
-                onRefresh={fetchAll}
+                onRefresh={refreshAll}
+                refreshing={refreshing}
+                updatedAt={updatedAt}
                 onMenuClick={() => setSidebarOpen((prev) => !prev)}
               />
 
@@ -514,28 +406,22 @@ export default function AdminDashboard() {
                 </div>
               ) : (
                 <>
-                  <PasswordHelpRequests />
+                  <AdminSummaryPanels summary={summary} />
 
-                  <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-                    <AdminRecentAlerts
-                      alertsToShow={alertsToShow}
-                      acknowledgeAlert={acknowledgeAlert}
-                      goToPatient={goToPatient}
-                      sendAlertNotification={sendAlertNotification}
-                      summary={summary}
-                    />
+                  <AdminWarningAlerts summary={summary} goToPatient={goToPatient} />
 
-                    <AdminSummaryPanels dashboardData={dashboardData} />
+                  <div className="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
+                    <AdminRecentAlerts summary={summary} goToPatient={goToPatient} />
+                    <div className="flex flex-col gap-5 xl:h-[560px]" data-scroll-box>
+                      <PasswordHelpRequests refreshCount={refreshCount} />
+                      <AdminActivityFeed summary={summary} />
+                    </div>
                   </div>
 
-                  <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
-                    <AdminKeyMetricsPanel
-                      dashboardData={dashboardData}
-                      summary={summary}
-                    />
-
-                    <AdminActivityFeed summary={summary} />
-                  </div>
+                  <AdminKeyMetricsPanel
+                    dashboardData={dashboardData}
+                    summary={summary}
+                  />
                 </>
               )}
             </div>

@@ -1,3 +1,4 @@
+import { englishDateTime } from "@/lib/adminDate";
 import { useEffect, useState } from "react";
 import {
   Bell,
@@ -132,7 +133,7 @@ export default function AdminSettings() {
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500"
                     />
                     <p className="mt-1 text-xs text-slate-500">
-                      Last login: {new Date().toLocaleString()}
+                      Last login: {englishDateTime(new Date())}
                     </p>
                   </div>
 

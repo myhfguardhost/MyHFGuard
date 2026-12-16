@@ -1,3 +1,4 @@
+import { englishDate, englishDateTime } from "@/lib/adminDate";
 import { useEffect, useMemo, useState } from "react";
 import { patientDisplayName } from "@/lib/patientName";
 import { useNavigate } from "react-router-dom";
@@ -14,193 +15,30 @@ import { toast } from "sonner";
 
 
 import {
-  getAdminPatientFullData,
-  getPatients,
   sendPatientNotification,
-  serverUrl,
 } from "@/lib/api";
-import { buildAlerts } from "@/lib/adminAlertUtils";
+import { loadAdminOverview, savedAdminOverview, type AdminOverview } from "@/lib/adminOverview";
+import { getAlertRecordTime, patientAlerts } from "@/lib/adminPatientAlerts";
 
 
 import AdminSidebar from "@/components/admin/AdminSidebar";
 import AdminTopBar from "@/components/admin/AdminTopBar";
 
-function dateKey(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function normalizeVitals(fullData: any) {
-  const vitals = fullData?.vitals || {};
-  const hr = vitals.hr || [];
-  const spo2 = vitals.spo2 || [];
-  const steps = vitals.steps || [];
-  const bp = vitals.bp || [];
-  const weight = vitals.weight || [];
-  const weightSamples = vitals.weightSamples || [];
-
-  return {
-    vitals: {
-      hr: hr.map((row: any) => ({
-        time: row.date,
-        min: Math.round(Number(row.hr_min || 0)),
-        avg: Math.round(Number(row.hr_avg || 0)),
-        max: Math.round(Number(row.hr_max || 0)),
-      })),
-      spo2: spo2.map((row: any) => ({
-        time: row.date,
-        min: Math.round(Number(row.spo2_min || 0)),
-        avg: Math.round(Number(row.spo2_avg || 0)),
-        max: Math.round(Number(row.spo2_max || 0)),
-      })),
-      steps: steps.map((row: any) => ({
-        time: row.date,
-        count: Math.round(Number(row.steps_total ?? row.total_steps ?? row.steps ?? 0)),
-      })),
-      bp: bp.map((row: any) => ({
-        time: `${row.reading_date || ""}T${row.reading_time || "00:00:00"}`,
-        systolic: Number(row.systolic ?? row.bp_systolic ?? row.sys ?? 0),
-        diastolic: Number(row.diastolic ?? row.bp_diastolic ?? row.dia ?? 0),
-        pulse: Number(row.pulse ?? row.bp_pulse ?? 0),
-      })),
-      weight: (weight.length > 0 ? weight : weightSamples).map((row: any) => ({
-        time: row.date || row.time_ts,
-        value: Number(row.kg_avg ?? row.kg ?? row.value ?? 0),
-      })),
-    },
-  };
-
-}
-
-type AlertRecordTime = {
-  value: string;
-  dateOnly: boolean;
-  label: "Latest record" | "Status checked";
-};
-
-type DateCandidate = {
-  value: string;
-  dateOnly: boolean;
-  timestamp: number;
-};
-
-function toDateCandidate(value: any): DateCandidate | null {
-  if (!value) return null;
-
-  const text = String(value).trim();
-  if (!text) return null;
-
-  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(text);
-  const parsed = new Date(dateOnly ? `${text}T12:00:00` : text);
-  const timestamp = parsed.getTime();
-
-  if (Number.isNaN(timestamp)) return null;
-
-  return { value: text, dateOnly, timestamp };
-}
-
-function newestCandidate(candidates: Array<DateCandidate | null>) {
-  return candidates
-    .filter((candidate): candidate is DateCandidate => Boolean(candidate))
-    .sort((a, b) => b.timestamp - a.timestamp)[0] || null;
-}
-
-function latestRowTime(rows: any[], getValue: (row: any) => any) {
-  if (!Array.isArray(rows)) return null;
-  return newestCandidate(rows.map((row) => toDateCandidate(getValue(row))));
-}
-
-function getAlertRecordTime(
-  fullData: any,
-  alertId: string,
-  evaluatedAt: string
-): AlertRecordTime {
-  const vitals = fullData?.vitals || {};
-  const logs = fullData?.logs || {};
-
-  const latestHr = latestRowTime(vitals.hr || [], (row) => row.date);
-  const latestSpo2 = latestRowTime(vitals.spo2 || [], (row) => row.date);
-  const latestSteps = latestRowTime(vitals.steps || [], (row) => row.date);
-  const latestBp = latestRowTime(vitals.bp || [], (row) => {
-    const date = row.reading_date || row.date;
-    if (!date) return row.created_at || row.time_ts;
-    return row.reading_time ? `${date}T${row.reading_time}` : date;
-  });
-  const latestWeight = newestCandidate([
-    latestRowTime(vitals.weight || [], (row) => row.date || row.created_at),
-    latestRowTime(
-      vitals.weightSamples || [],
-      (row) => row.time_ts || row.created_at || row.date
-    ),
-  ]);
-  const latestSymptom = latestRowTime(
-    logs.symptoms || [],
-    (row) => row.logged_at || row.time_ts || row.created_at || row.date
-  );
-
-  const latestOverall = newestCandidate([
-    latestHr,
-    latestSpo2,
-    latestSteps,
-    latestBp,
-    latestWeight,
-    latestSymptom,
-  ]);
-
-  let selected: DateCandidate | null = null;
-
-  if (alertId.startsWith("bp-") || alertId.startsWith("baseline-bp")) {
-    selected = latestBp;
-  } else if (alertId.startsWith("hr-")) {
-    selected = latestHr;
-  } else if (alertId.startsWith("spo2-")) {
-    selected = latestSpo2;
-  } else if (
-    alertId.startsWith("weight-") ||
-    alertId.startsWith("baseline-weight")
-  ) {
-    selected = latestWeight;
-  } else if (alertId.startsWith("symptom-")) {
-    selected = latestSymptom;
-  } else if (alertId === "steps-warning") {
-    selected = latestSteps;
-  }
-
-  // Missing-log alerts describe the status at the moment the page is refreshed,
-  // rather than a historical patient/account timestamp.
-  if (alertId.startsWith("missing-")) {
-    return {
-      value: evaluatedAt,
-      dateOnly: false,
-      label: "Status checked",
-    };
-  }
-
-  const resolved = selected || latestOverall || toDateCandidate(evaluatedAt)!;
-
-  return {
-    value: resolved.value,
-    dateOnly: resolved.dateOnly,
-    label: "Latest record",
-  };
-}
-
-
 export default function AdminAlerts() {
   const navigate = useNavigate();
-  const API = serverUrl();
 
 
   const [alerts, setAlerts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
 
 
   useEffect(() => {
+    const saved = savedAdminOverview();
+    if (saved) showOverview(saved);
     fetchAlerts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -212,109 +50,66 @@ export default function AdminAlerts() {
   };
 
 
+  const showOverview = (overview: AdminOverview) => {
+    const evaluatedAt = new Date().toISOString();
+    const patientRows = [...overview.patients].sort((a: any, b: any) => getDateTime(b.created_at) - getDateTime(a.created_at));
+
+    const allAlerts = patientRows.map((patient) => {
+      const patientId = patient.patient_id;
+      const fullData = overview.data[patientId];
+      const patientName = patientDisplayName([fullData?.profile, patient, fullData?.patient]);
+      return patientAlerts(patientId, fullData).map((alert: any) => {
+        const recordTime = getAlertRecordTime(fullData, String(alert.id || ""), evaluatedAt);
+        return {
+          ...alert,
+          alertKey: `${patientId}-${alert.id}`,
+          patientId,
+          patientName,
+          createdAt: recordTime.value,
+          dateOnly: recordTime.dateOnly,
+          timeLabel: recordTime.label,
+        };
+      });
+    });
+
+    const levelRank: Record<string, number> = {
+      critical: 2,
+      warning: 1,
+      stable: 0,
+    };
+
+    const flattened = allAlerts.flat().sort((a: any, b: any) => {
+      const levelDifference =
+        (levelRank[b.level] || 0) - (levelRank[a.level] || 0);
+
+      if (levelDifference !== 0) return levelDifference;
+
+      const timeDifference =
+        getDateTime(b.createdAt) - getDateTime(a.createdAt);
+
+      if (timeDifference !== 0) return timeDifference;
+
+      return String(a.patientName || "").localeCompare(
+        String(b.patientName || "")
+      );
+    });
+
+    setAlerts(flattened);
+    setLoading(false);
+  };
+
+
   const fetchAlerts = async () => {
     try {
-      setLoading(true);
+      setRefreshing(true);
       setError("");
-
-      const data = await getPatients();
-
-      const patientRows = [...(data.patients || [])].sort((a: any, b: any) => {
-        return getDateTime(b.created_at) - getDateTime(a.created_at);
-      });
-
-
-      const end = new Date();
-      const start = new Date();
-      start.setDate(end.getDate() - 6);
-      const startDate = dateKey(start);
-      const endDate = dateKey(end);
-      const evaluatedAt = new Date().toISOString();
-
-      const allAlerts = await Promise.all(
-        patientRows.map(async (patient: any) => {
-          const patientId = patient.patient_id;
-
-          const [fullData, weeklyStatusRes] = await Promise.all([
-            getAdminPatientFullData(patientId, startDate, endDate).catch((e) => ({
-              patientId,
-              patient,
-              summary: {},
-              vitals: { hr: [], spo2: [], steps: [], distance: [], bp: [], weight: [], weightSamples: [] },
-              logs: { symptoms: [], waterSalt: [], medications: [], reminders: [] },
-              devices: [],
-              profile: null,
-              deviceSync: [],
-              errors: { fullData: e.message },
-            })),
-            fetch(
-              `${API}/patient/weekly-status?patientId=${encodeURIComponent(
-                patientId
-              )}&endDate=${encodeURIComponent(endDate)}`
-            ).then((r) => (r.ok ? r.json() : null)),
-          ]);
-
-          const patientName = patientDisplayName([fullData?.profile, patient, fullData?.patient]);
-
-          const patientAlerts = buildAlerts({
-            patientId,
-            summaryData: { summary: fullData?.summary || {} },
-            vitalsData: normalizeVitals(fullData),
-            weeklyStatus: weeklyStatusRes,
-            symptomLogs: fullData?.logs?.symptoms || [],
-            demoMode: false,
-          });
-
-          return patientAlerts.map((alert: any) => {
-              const recordTime = getAlertRecordTime(
-                fullData,
-                String(alert.id || ""),
-                evaluatedAt
-              );
-
-              return {
-                ...alert,
-                alertKey: `${patientId}-${alert.id}`,
-                patientId,
-                patientName,
-                createdAt: recordTime.value,
-                dateOnly: recordTime.dateOnly,
-                timeLabel: recordTime.label,
-              };
-            });
-        })
-      );
-
-
-      const levelRank: Record<string, number> = {
-        critical: 2,
-        warning: 1,
-        stable: 0,
-      };
-
-      const flattened = allAlerts.flat().sort((a: any, b: any) => {
-        const levelDifference =
-          (levelRank[b.level] || 0) - (levelRank[a.level] || 0);
-
-        if (levelDifference !== 0) return levelDifference;
-
-        const timeDifference =
-          getDateTime(b.createdAt) - getDateTime(a.createdAt);
-
-        if (timeDifference !== 0) return timeDifference;
-
-        return String(a.patientName || "").localeCompare(
-          String(b.patientName || "")
-        );
-      });
-
-
-      setAlerts(flattened);
+      showOverview(await loadAdminOverview());
     } catch (e: any) {
       console.error(e);
       setError(e.message || "Failed to load alerts");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -379,7 +174,7 @@ export default function AdminAlerts() {
 
     if (Number.isNaN(date.getTime())) return "N/A";
 
-    return dateOnly ? date.toLocaleDateString() : date.toLocaleString();
+    return dateOnly ? englishDate(date) : englishDateTime(date);
   };
 
 
@@ -409,6 +204,7 @@ export default function AdminAlerts() {
               title="Alert Center"
               subtitle="Review alerts calculated from each patient’s latest records within the last 7 days."
               onRefresh={fetchAlerts}
+              refreshing={refreshing}
               onMenuClick={() => setSidebarOpen((prev) => !prev)}
               showExport={false}
             />

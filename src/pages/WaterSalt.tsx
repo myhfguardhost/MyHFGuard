@@ -116,7 +116,7 @@ export default function WaterSalt() {
   const [patientId, setPatientId] = useState("")
   const [selectedDate, setSelectedDate] = useState<Date>(new Date())
 
-  const [waterLimitMl, setWaterLimitMl] = useState("800")
+  const [typedLimitMl, setTypedLimitMl] = useState("800")
   const [waterCups, setWaterCups] = useState(0)
 
   const [breakfastSalt, setBreakfastSalt] = useState<"natural" | "moderate" | "high">("natural")
@@ -173,6 +173,19 @@ export default function WaterSalt() {
       return (data || []) as WaterSaltLog[]
     },
   })
+
+  const { data: doctorLimitMl } = useQuery({
+    queryKey: ["doctor-water-limit", patientId],
+    enabled: !!patientId,
+    queryFn: async () => {
+      const { data } = await supabase.from("profiles").select("water_limit_ml").eq("user_id", patientId).maybeSingle()
+      return (data?.water_limit_ml as number | null | undefined) ?? null
+    },
+  })
+  const pastLog = isToday(selectedDate)
+    ? undefined
+    : logsQuery.data?.find((log) => log.entry_date === format(selectedDate, "yyyy-MM-dd"))
+  const waterLimitMl = doctorLimitMl ? String(pastLog?.water_limit_ml || doctorLimitMl) : typedLimitMl
 
   const waterIntakeMl = waterCups * ML_PER_CUP
   const waterStatus = getWaterStatus(waterIntakeMl, Number(waterLimitMl || 0))
@@ -523,7 +536,8 @@ export default function WaterSalt() {
               <Input
                 type="number"
                 value={waterLimitMl}
-                onChange={(e) => setWaterLimitMl(e.target.value)}
+                onChange={(e) => setTypedLimitMl(e.target.value)}
+                disabled={Boolean(doctorLimitMl)}
                 placeholder={t("waterDiet.waterCard.placeholder", "Example: 800")}
               />
             </div>

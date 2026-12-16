@@ -1,6 +1,5 @@
+import AdminDatePicker from "@/components/admin/AdminDatePicker";
 import { useEffect, useMemo, useRef, useState } from "react";
-import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
 import {
   Activity,
   CalendarDays,
@@ -13,12 +12,12 @@ import {
   Target,
   X,
 } from "lucide-react";
-import * as XLSX from "xlsx";
 import { toast } from "sonner";
 
-import { getAdminPatientFullData, getPatients, serverUrl } from "@/lib/api";
+import { loadAdminOverview, savedAdminOverview, type AdminOverview } from "@/lib/adminOverview";
+import { patientAlerts } from "@/lib/adminPatientAlerts";
 import { patientDisplayName } from "@/lib/patientName";
-import { buildAlerts, pickWorstStatus } from "@/lib/adminAlertUtils";
+import { pickWorstStatus } from "@/lib/adminAlertUtils";
 
 import AdminSidebar from "@/components/admin/AdminSidebar";
 import AdminTopBar from "@/components/admin/AdminTopBar";
@@ -302,9 +301,8 @@ function engagementActivities(
   startDate: string,
   endDate: string
 ): EngagementActivity[] {
-  const fullData = item?.engagementData || item?.fullData || {};
-  const vitals = fullData?.vitals || {};
-  const logs = fullData?.logs || {};
+  const vitals = item?.longLogs || {};
+  const logs = item?.longLogs || {};
   const rows: EngagementActivity[] = [];
 
   const addRows = (sourceRows: any[], type: EngagementActivity["type"]) => {
@@ -445,11 +443,12 @@ function primaryAlertOf(alerts: any[] = []) {
 }
 
 export default function AdminReports() {
-  const API = serverUrl();
   const reportRef = useRef<HTMLDivElement>(null);
 
   const [summary, setSummary] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const latestRequest = useRef(0);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [engagementDetails, setEngagementDetails] = useState<any | null>(null);
@@ -469,107 +468,73 @@ export default function AdminReports() {
     return Number.isNaN(time) ? 0 : time;
   };
 
+  function showOverview(overview: AdminOverview) {
+    const detailed = overview.patients.map((patient) => {
+      const patientId = patient.patient_id;
+      const fullData: any = overview.data[patientId] || {};
+      const summaryData = { summary: fullData.summary || {} };
+      const vitalsData = normalizeVitals(fullData);
+      const alerts = patientAlerts(patientId, fullData);
+
+      return {
+        patientId,
+        // Keep the nickname and User ID from the profile/list with the patient record.
+        patientInfo: {
+          patient: {
+            ...(fullData.patient || patient),
+            full_name: fullData.profile?.full_name || patient.full_name || null,
+            assigned_user_id: patient.assigned_user_id || fullData.patient?.assigned_user_id || null,
+          },
+        },
+        summaryData,
+        vitalsData,
+        fullData,
+        longLogs: fullData.longLogs,
+        weeklyStatus: fullData.weeklyStatus,
+        alerts,
+        status: pickWorstStatus(alerts),
+        createdAt: patient.created_at || fullData.patient?.created_at || fullData.profile?.created_at || "",
+      };
+    });
+
+    detailed.sort((a: any, b: any) => getDateTime(b.createdAt) - getDateTime(a.createdAt));
+    setSummary(detailed);
+    setLoading(false);
+  }
+
+  function logPeriod(requestedRange?: CustomEngagementRange) {
+    const range = requestedRange || engagementRangeInfo("3M");
+    const start = new Date(`${range.startDate}T00:00:00`);
+    start.setDate(start.getDate() - 1);
+    return { startDate: dateKey(start), endDate: range.endDate };
+  }
+
   async function fetchReports(requestedRange?: CustomEngagementRange) {
+    const period = logPeriod(requestedRange);
+    const request = ++latestRequest.current;
     try {
-      setLoading(true);
+      const saved = savedAdminOverview(period);
+      if (saved) showOverview(saved);
+      else setLoading(true);
+      setRefreshing(true);
       setError("");
-
-      const patientsData = await getPatients();
-      const patientRows = [...(patientsData.patients || [])].sort((a: any, b: any) => {
-        return getDateTime(b.created_at) - getDateTime(a.created_at);
-      });
-
-      const end = new Date();
-      const start = new Date();
-      start.setDate(end.getDate() - 6);
-      const startDate = dateKey(start);
-      const endDate = dateKey(end);
-      const maxEngagementRange = requestedRange || engagementRangeInfo("3M");
-      const engagementQueryStart = new Date(`${maxEngagementRange.startDate}T00:00:00`);
-      engagementQueryStart.setDate(engagementQueryStart.getDate() - 1);
-      const engagementQueryStartDate = dateKey(engagementQueryStart);
-
-      const detailed = await Promise.all(
-        patientRows.map(async (patient: any) => {
-          const patientId = patient.patient_id;
-
-          const emptyFullData = (message: string) => ({
-            patientId,
-            patient,
-            summary: {},
-            vitals: { hr: [], spo2: [], steps: [], distance: [], bp: [], weight: [], weightSamples: [] },
-            logs: { symptoms: [], waterSalt: [], medications: [], reminders: [] },
-            exerciseGoals: [],
-            devices: [],
-            profile: null,
-            deviceSync: [],
-            errors: { fullData: message },
-          });
-
-          const [fullData, engagementData, weeklyStatusRes] = await Promise.all([
-            getAdminPatientFullData(patientId, startDate, endDate).catch((e) => emptyFullData(e.message)),
-            getAdminPatientFullData(
-              patientId,
-              engagementQueryStartDate,
-              maxEngagementRange.endDate
-            ).catch((e) => emptyFullData(e.message)),
-            fetch(`${API}/patient/weekly-status?patientId=${patientId}`).then((r) =>
-              r.ok ? r.json() : null
-            ),
-          ]);
-
-          // Keep the nickname and User ID from the profile/list with the patient record.
-          const patientInfo = {
-            patient: {
-              ...(fullData.patient || patient),
-              full_name: fullData.profile?.full_name || patient.full_name || null,
-              assigned_user_id: patient.assigned_user_id || fullData.patient?.assigned_user_id || null,
-            },
-          };
-          const summaryData = { summary: fullData.summary || {} };
-          const vitalsData = normalizeVitals(fullData);
-
-          const alerts = buildAlerts({
-            patientId,
-            summaryData,
-            vitalsData,
-            weeklyStatus: weeklyStatusRes,
-            symptomLogs: fullData?.logs?.symptoms || [],
-            demoMode: false,
-          });
-
-          return {
-            patientId,
-            patientInfo,
-            summaryData,
-            vitalsData,
-            fullData,
-            engagementData,
-            weeklyStatus: weeklyStatusRes,
-            alerts,
-            status: pickWorstStatus(alerts),
-            createdAt:
-              patient.created_at ||
-              fullData.patient?.created_at ||
-              fullData.profile?.created_at ||
-              "",
-          };
-        })
-      );
-
-      detailed.sort((a: any, b: any) => getDateTime(b.createdAt) - getDateTime(a.createdAt));
-      setSummary(detailed);
+      const overview = await loadAdminOverview(period);
+      if (request === latestRequest.current) showOverview(overview);
     } catch (e: any) {
       console.error(e);
-      setError(e.message || "Failed to load reports");
+      if (request === latestRequest.current) setError(e.message || "Failed to load reports");
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }
 
   async function exportPDF() {
     try {
       if (!reportRef.current) return;
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
 
       const canvas = await html2canvas(reportRef.current, {
         scale: 2,
@@ -641,7 +606,8 @@ export default function AdminReports() {
     await fetchReports(range);
   }
 
-  function exportExcel() {
+  async function exportExcel() {
+    const XLSX = await import("xlsx");
     const rows = summary.map((item) => {
       const patient = item.patientInfo?.patient || {};
       const s = item.summaryData?.summary || {};
@@ -886,6 +852,7 @@ export default function AdminReports() {
                     : undefined
                 )
               }
+              refreshing={refreshing}
               onMenuClick={() => setSidebarOpen((prev) => !prev)}
               showExport={false}
             />
@@ -978,27 +945,25 @@ export default function AdminReports() {
 
                         {engagementRange === "CUSTOM" && (
                           <div className="mt-3 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">
+                            <div className="flex flex-col gap-1 text-xs font-semibold text-slate-600">
                               Start Date
-                              <input
-                                type="date"
+                              <AdminDatePicker
                                 value={customStartDate}
                                 max={customEndDate || dateKey(new Date())}
-                                onChange={(event) => setCustomStartDate(event.target.value)}
-                                className="h-9 rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-800"
+                                onChange={setCustomStartDate}
+                                className="h-9 w-44 border-slate-300 text-slate-800"
                               />
-                            </label>
-                            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">
+                            </div>
+                            <div className="flex flex-col gap-1 text-xs font-semibold text-slate-600">
                               End Date
-                              <input
-                                type="date"
+                              <AdminDatePicker
                                 value={customEndDate}
                                 min={customStartDate || undefined}
                                 max={dateKey(new Date())}
-                                onChange={(event) => setCustomEndDate(event.target.value)}
-                                className="h-9 rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-800"
+                                onChange={setCustomEndDate}
+                                className="h-9 w-44 border-slate-300 text-slate-800"
                               />
-                            </label>
+                            </div>
                             <button
                               type="button"
                               onClick={applyCustomRange}

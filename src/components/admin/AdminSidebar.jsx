@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import logo from "@/assets/loginlogo.jpg";
+import { supabase } from "@/lib/supabase";
 
 
 export default function AdminSidebar({ open = false, onClose }) {
@@ -44,8 +45,9 @@ export default function AdminSidebar({ open = false, onClose }) {
   };
 
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     localStorage.removeItem("admin");
+    await supabase.auth.signOut();
     navigate("/admin/login");
   };
 

@@ -71,24 +71,12 @@ function useChartSize(defaultWidth = 520) {
   return { ref, width };
 }
 
-export default function AdminWeightChart({ summary = [], compact = false }) {
+export default function AdminWeightChart({ item, patientName = "", compact = false }) {
   const chartHeight = compact ? 240 : 280;
   const { ref, width } = useChartSize(compact ? 320 : 520);
 
-  const firstPatientWithWeight = summary.find((item) => {
-    const weightList = item?.vitalsData?.vitals?.weight || [];
-    return weightList.some((row) => getWeightValue(row) !== null);
-  });
-
-  const patient = firstPatientWithWeight?.patientInfo?.patient || {};
-
-  const patientName =
-    `${patient.first_name || ""} ${patient.last_name || ""}`.trim() ||
-    firstPatientWithWeight?.patientId ||
-    "No patient";
-
   const data =
-    firstPatientWithWeight?.vitalsData?.vitals?.weight
+    item?.vitalsData?.vitals?.weight
       ?.map((row) => ({
         sourceTime: getWeightTime(row),
         time: shortDate(getWeightTime(row)),

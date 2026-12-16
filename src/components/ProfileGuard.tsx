@@ -6,6 +6,8 @@ type ProfileGuardProps = {
   children: React.ReactNode
 }
 
+let completedUserId: string | null = null
+
 const ProfileGuard = ({ children }: ProfileGuardProps) => {
   const [loading, setLoading] = useState(true)
   const [completed, setCompleted] = useState(false)
@@ -19,6 +21,11 @@ const ProfileGuard = ({ children }: ProfileGuardProps) => {
         if (!user) {
           setCompleted(false)
           setLoading(false)
+          return
+        }
+
+        if (user.id === completedUserId) {
+          setCompleted(true)
           return
         }
 
@@ -36,6 +43,7 @@ const ProfileGuard = ({ children }: ProfileGuardProps) => {
 
           // still keep localStorage as backup (optional)
           if (data?.profile_completed) {
+            completedUserId = user.id
             localStorage.setItem("profileCompleted", "true")
           }
         }

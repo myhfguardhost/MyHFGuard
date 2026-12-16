@@ -105,6 +105,13 @@ const Login = () => {
       return;
     }
 
+    if (data?.session?.user?.app_metadata?.login_platform === "mobile") {
+      await supabase.auth.signOut();
+      setError("This User ID is for the MyHFGuard mobile app. Please log in with the app.");
+      setIsSubmitting(false);
+      return;
+    }
+
     setIsSubmitting(false);
 
     const userId = data?.session?.user?.id;

@@ -1,6 +1,4 @@
 // src/lib/pdf.ts
-import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
 import { patientDisplayName } from "@/lib/patientName";
 
 /**
@@ -19,9 +17,32 @@ export async function generatePatientPdf(
   element: HTMLElement
 ): Promise<void> {
   try {
+    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
     const canvas = await html2canvas(element, {
       scale: 2,
       useCORS: true,
+      onclone: (page) => {
+        page.querySelectorAll<HTMLElement>("[data-pdf-hide]").forEach((button) => {
+          button.style.display = "none";
+        });
+        page.querySelectorAll<HTMLElement>("[data-pdf-fit]").forEach((box) => {
+          const table = box.querySelector("table");
+          if (!table) return;
+          box.scrollLeft = 0;
+          table.querySelectorAll("th").forEach((cell) => {
+            cell.style.position = "static";
+          });
+          const size = Math.min(1, box.clientWidth / table.offsetWidth);
+          box.style.overflow = "hidden";
+          box.style.height = `${Math.ceil(table.offsetHeight * size) + 2}px`;
+          table.style.transformOrigin = "0 0";
+          table.style.transform = `scale(${size})`;
+        });
+        page.querySelectorAll<HTMLElement>("[data-pdf-pill]").forEach((pill) => {
+          pill.style.paddingTop = "0";
+          pill.style.paddingBottom = "10px";
+        });
+      },
     });
 
     const imgData = canvas.toDataURL("image/png");

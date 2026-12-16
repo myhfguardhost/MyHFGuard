@@ -1,50 +1,28 @@
-import { Activity, UserCircle } from "lucide-react"
+import { Activity } from "lucide-react"
+import { AdminCardBox } from "@/components/admin/AdminScrollBox"
 import { patientDisplayName } from "@/lib/patientName"
 
 export default function AdminActivityFeed({ summary = [] }) {
   const feedItems = buildFeedItems(summary)
 
   return (
-    <section className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm h-full">
-      <div className="flex items-center gap-2 mb-4">
-        <Activity size={16} className="text-cyan-600" />
-        <h2 className="font-semibold text-slate-900">Activity Feed</h2>
-      </div>
-
-      <div className="space-y-3">
-        {feedItems.length === 0 ? (
-          <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500">
-            No recent user activity.
+    <AdminCardBox
+      icon={Activity}
+      title="Activity Feed"
+      exportAll={false}
+      className="xl:h-auto xl:min-h-0 xl:flex-1"
+      empty={feedItems.length === 0 && "No recent user activity."}
+    >
+      {feedItems.map((item, index) => (
+        <li key={index} className="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-slate-800">{item.message}</p>
+            <p className="mt-0.5 text-xs text-slate-500">{item.detail}</p>
           </div>
-        ) : (
-          feedItems.slice(0, 8).map((item, index) => (
-            <div
-              key={index}
-              className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3"
-            >
-              <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-full bg-blue-100 flex items-center justify-center text-blue-600">
-                  <UserCircle size={22} />
-                </div>
-
-                <div>
-                  <p className="text-sm font-medium text-slate-800">
-                    {item.message}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {item.detail}
-                  </p>
-                </div>
-              </div>
-
-              <span className="text-xs text-slate-500 whitespace-nowrap">
-                {item.time}
-              </span>
-            </div>
-          ))
-        )}
-      </div>
-    </section>
+          <span className="whitespace-nowrap text-xs text-slate-500">{item.time}</span>
+        </li>
+      ))}
+    </AdminCardBox>
   )
 }
 
