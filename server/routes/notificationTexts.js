@@ -4,6 +4,8 @@ const LOG_NAMES = {
   'water & diet': { ms: 'air & diet', zh: '饮水和饮食', ta: 'நீர் மற்றும் உணவு' },
   symptoms: { ms: 'simptom', zh: '症状', ta: 'அறிகுறிகள்' },
   'symptom check': { ms: 'semakan simptom', zh: '症状检查', ta: 'அறிகுறி பரிசோதனை' },
+}
+
 const TITLES = {
   'Reminder to log your health data': { ms: 'Peringatan untuk merekod data kesihatan anda', zh: '健康数据记录提醒', ta: 'உங்கள் ஆரோக்கியத் தரவைப் பதிவு செய்ய நினைவூட்டல்' },
   'Daily step reminder': { ms: 'Peringatan langkah harian', zh: '每日步数提醒', ta: 'தினசரி நடை நினைவூட்டல்' },
