@@ -1442,7 +1442,7 @@ app.get('/api/admin/patient-full-data', requireAdmin, async (req, res) => {
       return Array.isArray(rows) ? (rows[0] || null) : rows
     }
 
-    const [patient, profileByUser, devices, deviceSync, hr, spo2, steps, distance, bp, weightDay, weightSamples, symptoms, waterSalt, medicationsFromTable, medicineHistory, reminders, exerciseGoals] = await Promise.all([
+    const [patient, profileByUser, devices, deviceSync, hr, spo2, steps, distance, bp, weightDay, weightSamples, symptoms, waterSalt, medicationsFromTable, medicineHistory, reminders, exerciseGoals, latestWaterLimit] = await Promise.all([
       loadPatient,
       loadProfile(),
       adminSafeQuery('devices', supabase.from('devices').select('*').eq('patient_id', patientId).limit(30), errors),
@@ -1472,6 +1472,7 @@ app.get('/api/admin/patient-full-data', requireAdmin, async (req, res) => {
           .limit(12),
         errors
       ),
+      adminSafeQuery('water_limit', supabase.from('water_salt_logs').select('water_limit_ml,entry_date').eq('patient_id', patientId).gt('water_limit_ml', 0).order('entry_date', { ascending: false }).limit(1), errors),
     ])
 
     const medicationsFromProfile = adminMedicationRowsFromProfile(profileByUser)
@@ -1503,6 +1504,7 @@ app.get('/api/admin/patient-full-data', requireAdmin, async (req, res) => {
       vitals: { hr, spo2, steps, distance, bp, weight: weightDay, weightSamples },
       logs: { symptoms, waterSalt, medications, medicineHistory, reminders },
       exerciseGoals,
+      latestWaterLimit: latestWaterLimit[0] || null,
       errors,
     })
   } catch (error) {
@@ -3835,10 +3837,18 @@ function malaysiaNotificationClock(now = new Date()) {
 }
 
 const { createPushSender } = require('./routes/pushNotifications')
+const { notificationText } = require('./routes/notificationTexts')
 const wakePatientPhones = supabaseMock ? async () => {} : createPushSender(supabase)
 
-async function insertPatientNotification(row) {
-  const result = await supabase.from('patient_notifications').upsert(row, { onConflict: 'dedupe_key', ignoreDuplicates: true }).select()
+async function patientLanguage(patientId) {
+  const result = await supabase.from('profiles').select('language').eq('user_id', patientId).maybeSingle()
+  if (result.error) console.error('[notifications] language', result.error.message)
+  return result.data?.language
+}
+
+async function insertPatientNotification(row, language) {
+  const text = notificationText(row.title, row.message, language)
+  const result = await supabase.from('patient_notifications').upsert({ ...row, ...text }, { onConflict: 'dedupe_key', ignoreDuplicates: true }).select()
   if (result.data?.length && row.notification_type !== 'low_steps') wakePatientPhones(row.patient_id)
   return { data: result.data?.[0] || null, error: result.error }
 }
@@ -3856,7 +3866,7 @@ async function processDuePatientNotifications(onlyPatientId) {
     if (clock.minutes >= 16 * 60) {
       const [stepResult, profileResult] = await Promise.all([
         supabase.from('steps_day').select('steps_total').eq('patient_id', patientId).eq('date', clock.date).maybeSingle(),
-        supabase.from('profiles').select('target_steps').eq('user_id', patientId).maybeSingle(),
+        supabase.from('profiles').select('target_steps, language').eq('user_id', patientId).maybeSingle(),
       ])
       // FR-A2: wait until today's step total has arrived. No row yet means the band data
       // has not synced, which is not the same as a low total; this check runs again
@@ -3865,7 +3875,7 @@ async function processDuePatientNotifications(onlyPatientId) {
       const steps = Number(stepResult.data?.steps_total || 0)
       const target = Number(profileResult.data?.target_steps || 3000)
       if (hasTodaySteps && steps < target) {
-        await insertPatientNotification({ patient_id: patientId, notification_type: 'low_steps', dedupe_key: `${patientId}:low_steps:${clock.date}`, title: 'Daily step reminder', message: `You have recorded ${steps.toLocaleString()} of your ${target.toLocaleString()}-step daily target.`, notification_date: clock.date, scheduled_for: `${clock.date}T16:00:00+08:00`, metadata: { steps, target, delivery: 'in_app' } })
+        await insertPatientNotification({ patient_id: patientId, notification_type: 'low_steps', dedupe_key: `${patientId}:low_steps:${clock.date}`, title: 'Daily step reminder', message: `You have recorded ${steps.toLocaleString()} of your ${target.toLocaleString()}-step daily target.`, notification_date: clock.date, scheduled_for: `${clock.date}T16:00:00+08:00`, metadata: { steps, target, delivery: 'in_app' } }, profileResult.data?.language)
       }
     }
 
@@ -3880,7 +3890,7 @@ async function processDuePatientNotifications(onlyPatientId) {
       if (!bp.data?.length) missing.push('blood pressure')
       if (!symptoms.data?.length) missing.push('symptom check')
       if (missing.length) {
-        await insertPatientNotification({ patient_id: patientId, notification_type: 'incomplete_vitals', dedupe_key: `${patientId}:incomplete_vitals:${clock.date}`, title: 'Complete today\'s vital log', message: `Your daily vital log is incomplete. Please record: ${missing.join(', ')}.`, notification_date: clock.date, scheduled_for: `${clock.date}T21:00:00+08:00`, metadata: { missing, delivery: 'in_app' } })
+        await insertPatientNotification({ patient_id: patientId, notification_type: 'incomplete_vitals', dedupe_key: `${patientId}:incomplete_vitals:${clock.date}`, title: 'Complete today\'s vital log', message: `Your daily vital log is incomplete. Please record: ${missing.join(', ')}.`, notification_date: clock.date, scheduled_for: `${clock.date}T21:00:00+08:00`, metadata: { missing, delivery: 'in_app' } }, await patientLanguage(patientId))
       }
     }
   }
@@ -3914,12 +3924,13 @@ app.post('/api/admin/patient-notifications', requireAdmin, async (req, res) => {
   // (patient + type + alert) never changed, so a second send of the same alert
   // was silently skipped while the page still said it was sent.
   const sentAt = new Date()
+  const text = notificationText(String(title), String(message), await patientLanguage(patientId))
   const row = {
     patient_id: patientId,
     notification_type: type,
     dedupe_key: `${patientId}:${type}:${sourceAlertId || 'manual'}:${sentAt.getTime()}:${require('crypto').randomUUID()}`,
-    title: String(title).slice(0, 120),
-    message: String(message).slice(0, 500),
+    title: text.title.slice(0, 120),
+    message: text.message.slice(0, 500),
     notification_date: clock.date,
     scheduled_for: sentAt.toISOString(),
     metadata: { source: 'admin', delivery: 'in_app', source_alert_id: sourceAlertId || null }

@@ -771,6 +771,7 @@ export default function PatientDetail() {
                   <PatientWaterLimitControl
                     patientId={profile.patient_id}
                     initialLimit={fullData?.profile?.water_limit_ml}
+                    patientEntry={fullData?.latestWaterLimit}
                     onUpdated={(limit) =>
                       setFullData((current) =>
                         current

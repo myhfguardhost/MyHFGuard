@@ -1181,6 +1181,8 @@ export type AdminPatientFullData = {
     updated_at?: string | null
   }>
 
+  latestWaterLimit?: { water_limit_ml: number; entry_date: string } | null
+
   errors?: Record<string, string>
 }
 

@@ -4,15 +4,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { updateAdminPatientWaterLimit } from "@/lib/api";
+import { englishDate } from "@/lib/adminDate";
 import { toast } from "sonner";
 
 export default function PatientWaterLimitControl({
   patientId,
   initialLimit,
+  patientEntry,
   onUpdated,
 }: {
   patientId: string;
   initialLimit?: number | null;
+  patientEntry?: { water_limit_ml: number; entry_date: string } | null;
   onUpdated?: (limit: number | null) => void;
 }) {
   const [limit, setLimit] = useState("");
@@ -42,10 +45,10 @@ export default function PatientWaterLimitControl({
       <CardHeader className="pb-3">
         <CardTitle className="text-lg text-slate-900">Daily Water Limit</CardTitle>
         <p className="text-sm text-slate-500">
-          Shown in the patient&apos;s app and website water page. If empty, the patient enters it.
+          If you set a limit, the patient cannot change it. If empty, the patient enters it.
         </p>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1 space-y-1.5">
             <Label htmlFor="water-limit">Water limit (ml)</Label>
@@ -53,7 +56,6 @@ export default function PatientWaterLimitControl({
               id="water-limit"
               inputMode="numeric"
               maxLength={6}
-              placeholder="Example: 1500"
               value={limit}
               onChange={(event) => setLimit(event.target.value.replace(/\D/g, ""))}
               className="bg-white"
@@ -62,6 +64,20 @@ export default function PatientWaterLimitControl({
           <Button onClick={save} disabled={saving} className="bg-emerald-600 text-white hover:bg-emerald-700">
             {saving ? "Saving..." : "Update Limit"}
           </Button>
+        </div>
+        <div className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-slate-700">
+          {initialLimit ? (
+            <>
+              Set by care team: <span className="font-semibold text-slate-900">{initialLimit} ml</span> (locked for the patient)
+            </>
+          ) : patientEntry ? (
+            <>
+              Entered by patient: <span className="font-semibold text-slate-900">{patientEntry.water_limit_ml} ml</span> on{" "}
+              {englishDate(`${patientEntry.entry_date}T12:00:00`)}
+            </>
+          ) : (
+            "The patient has not entered a water limit yet."
+          )}
         </div>
       </CardContent>
     </Card>

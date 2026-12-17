@@ -116,7 +116,7 @@ export default function WaterSalt() {
   const [patientId, setPatientId] = useState("")
   const [selectedDate, setSelectedDate] = useState<Date>(new Date())
 
-  const [typedLimitMl, setTypedLimitMl] = useState("800")
+  const [typedLimitMl, setTypedLimitMl] = useState<string | null>(null)
   const [waterCups, setWaterCups] = useState(0)
 
   const [breakfastSalt, setBreakfastSalt] = useState<"natural" | "moderate" | "high">("natural")
@@ -185,7 +185,10 @@ export default function WaterSalt() {
   const pastLog = isToday(selectedDate)
     ? undefined
     : logsQuery.data?.find((log) => log.entry_date === format(selectedDate, "yyyy-MM-dd"))
-  const waterLimitMl = doctorLimitMl ? String(pastLog?.water_limit_ml || doctorLimitMl) : typedLimitMl
+  const lastLimitMl = logsQuery.data?.find((log) => Number(log.water_limit_ml) > 0)?.water_limit_ml
+  const waterLimitMl = doctorLimitMl
+    ? String(pastLog?.water_limit_ml || doctorLimitMl)
+    : typedLimitMl ?? String(pastLog?.water_limit_ml || lastLimitMl || "")
 
   const waterIntakeMl = waterCups * ML_PER_CUP
   const waterStatus = getWaterStatus(waterIntakeMl, Number(waterLimitMl || 0))
@@ -538,7 +541,6 @@ export default function WaterSalt() {
                 value={waterLimitMl}
                 onChange={(e) => setTypedLimitMl(e.target.value)}
                 disabled={Boolean(doctorLimitMl)}
-                placeholder={t("waterDiet.waterCard.placeholder", "Example: 800")}
               />
             </div>
 
@@ -601,15 +603,17 @@ export default function WaterSalt() {
               <div className="flex items-center justify-between text-sm">
                 <span>0 ml</span>
                 <span className="font-medium text-red-600">
-                  {t("waterDiet.waterCard.limitText", "Limit")}: {waterLimitMl || 0} ml
+                  {t("waterDiet.waterCard.limitText", "Limit")}: {Number(waterLimitMl) > 0 ? `${waterLimitMl} ml` : "-"}
                 </span>
               </div>
 
-              <div
-                className={`mt-3 inline-flex rounded-full border px-3 py-1 text-sm font-medium ${waterStatusStyle.badge}`}
-              >
-                {getWaterStatusLabel(waterStatus)}
-              </div>
+              {Number(waterLimitMl) > 0 && (
+                <div
+                  className={`mt-3 inline-flex rounded-full border px-3 py-1 text-sm font-medium ${waterStatusStyle.badge}`}
+                >
+                  {getWaterStatusLabel(waterStatus)}
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
